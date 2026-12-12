@@ -2,10 +2,10 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
 
-const editor = 'https://editor.invalid/'
-const origin = 'https://resources.invalid'
+export const editor = 'https://editor.invalid/'
+export const origin = 'https://resources.invalid'
 // Vsidian aa19c02 · 编辑器 CSP；编辑器与本地资源分域。
-const csp = [
+export const csp = [
   "default-src 'none'",
   'img-src ' + origin + ' https: data:',
   "script-src " + origin + " 'nonce-b2ZmbGluZQ==' 'wasm-unsafe-eval'",
@@ -50,7 +50,7 @@ async function resources(stock) {
   return files
 }
 
-async function inspect(section) {
+export async function inspect(section) {
   const svg = section.locator('svg:not(.tikzjax-broken-image)').first()
   if (!(await svg.isVisible())) return { status: 'missing' }
 

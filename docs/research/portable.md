@@ -5,6 +5,7 @@
 - **WaveDrom 选 3.11.1**。默认皮肤和浏览器脚本共 102,189 B，时序、寄存器、逻辑电路均能离线画出。R02 的选型前置已满足，真实接入还依赖 V10。
 - **TikZ 验证选 @rod2ik/tikzjax 1.6.0 的单文件 Worker**。数学、宏和箭头实测通过；原版加载器不能直接用。原生中文编译失败，显式声明两个汉字并加载本地字体后可读。
 - **暂不允许发布这套 TikZ 资源**。缺完整授权材料和匹配的源文件；也未证明通用中文、任意笔记输入的资源隔离。下文列出 R05/R06 继续前要解决的问题。
+- **后续选型优先验证 TikZJax Next**。下文的离线对照可直接处理两段中文混排，无须逐字编写导言；未命中的文件走结构化错误。资源再分发仍需核查。
 
 ## 本机复现
 
@@ -65,7 +66,21 @@ Get-Content out/test.log
 
 原版对照另取 `tikzjax.min.js`（89,200 B）、`assets/broken-image.svg`（1,143 B），不含探针入口。二者按上游包审查，不进入所选组合。全部探针只记录候选，不在仓库复制上游产物。
 
-## 影响下游的三个阻塞
+## 备选：TikZJax Next 的独立 Worker
+
+[上游固定提交 2ad35893](https://github.com/JackVinati/tikzjax-next/tree/2ad35893a16683062f6baf199a53b565e2cda6cc) 含引擎源、构建锁定输入、快照和 [NOTICE](https://github.com/JackVinati/tikzjax-next/blob/2ad35893a16683062f6baf199a53b565e2cda6cc/NOTICE)。本次只构建其 Worker、数据和字体样式，不加载 Obsidian、插件入口或笔记。源码和运行时不随探针提交。
+
+在同一离线 Chromium 与编辑器 CSP 下直接使用上游字体样式时，SVG 已经出现中文和连线，但数学为方框，控制台记录 155 次字体策略拒绝。将样式内的 WOFF2 数据拆成资源域文件后，策略不变，加载 cmmi10、cmr10、cmr7，无额外请求和页面错误。Worker 为 504,676 B，启动负载的 JSON 为 4,098,429 B、264 份 TeX 文件。
+
+![离线渲染的采样幅度、数学标注和信号输出，下面是失败后恢复绘制的宏样例](../../probes/portable/next-preview.jpg)
+
+两个节点用不同汉字，不注入逐字声明。中间一例引用不存在的测试文件，得到 `missing-file`，同一 Worker 随后正常画出宏和上标。这里中文取自当前系统字形；脱机机缺少中文字体、导出后字形携带、恶意输入隔离仍须单独验证。实测只证明所列样例。
+
+**复验**：按上文准备本探针环境。另在隔离目录取得上述精确提交，审阅其构建入口，在该目录用 `npm ci --ignore-scripts` 准备锁版构建依赖。回到 `probes/portable`，将 `TIKZ_NEXT_SOURCE` 设为该源码根的绝对路径，再运行 `node --test next.test.mjs`。未指定路径则显式跳过；[契约](../../probes/portable/next.test.mjs)对照[实际绘制](../../probes/portable/next.mjs)，输出 `out/next/report.json` 与 `page.jpg`。
+
+**下游边界**：此组合替换了原 DVI 转换器，也提供了 Unicode 桥和来源清单，但实取的 `l3backend-dvips.def.gz`（2026-12-02）仍明确要求 l3kernel 整套分发。需在批准发行物之前补齐对应完整来源并核对 GPL、LPPL、字体及实际分发清单，不能只复制这 264 个运行文件。优先在 R05/R06 验证该组合，不据此上传第三方二进制。
+
+## 原组合影响下游的三个阻塞
 
 1. **R05 资源发行**：补齐 l3backend 整套及可重建源清单。[上游脚本](https://github.com/rod2ik/tikzjax/blob/8228128a03112efd735309bdaa292cca5a3500df/genTexFiles.js)按构建机 `kpsewhich` 结果取包，不保证同版本全套。另有 @rod2ik/dvi2html 0.0.7-beta7 [包声明 GPL-3.0](https://github.com/rod2ik/dvi2html/blob/5c7ee7365f9f94feea772e2ac48d97479049cfec/package.json)，但 [LICENSE 为 MIT](https://github.com/rod2ik/dvi2html/blob/5c7ee7365f9f94feea772e2ac48d97479049cfec/LICENSE)。取得上游澄清或换成授权可追溯的转换器，连同快照及字体复核后再批准资源清单。不能直接把 npm 包改名发到 Releases。
 2. **R05 笔记隔离**：[上游文件读取](https://github.com/rod2ik/tikzjax/blob/8228128a03112efd735309bdaa292cca5a3500df/src/library.js#L112-L116)在宏包缺失后尝试 `fetch(filename)`。测试路由白名单不是扩展的权限边界。真实接入应只允许读取核准资源，移除任意路径回退，净化 SVG 后才可挂载；不可照搬固定样例的 HTML 解析。
