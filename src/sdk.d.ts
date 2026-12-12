@@ -24,14 +24,16 @@ declare module 'vsidian-addon-sdk' {
     /** usesSource 的实时预览：相对围栏正文，首行为 1，同步提交原始手势。 */
     revealLine?(line: number, event: Event): boolean
   }
+  type ReferenceFailure = 'no-source' | 'expired' | 'permission-required' | 'denied' | 'not-found'
+    | 'inaccessible' | 'too-large'
+  type ReferenceRead = { status: 'allowed'; bytes: Uint8Array } | { status: ReferenceFailure }
   type ExecutionInput = { name: string } & ({ text: string } | { bytes: Uint8Array } | { reference: string })
   interface ExecutionJob {
     inputs: readonly ExecutionInput[]
     steps: readonly { tool: string; outputs: readonly string[] }[]
   }
   interface Diagnostic { tool: string; exitCode?: number; stdout: string; stderr: string }
-  type ExecutionFailure = 'no-source' | 'expired' | 'permission-required' | 'denied' | 'not-found'
-    | 'inaccessible' | 'too-large' | 'restricted' | 'unconfigured' | 'unavailable'
+  type ExecutionFailure = ReferenceFailure | 'restricted' | 'unconfigured' | 'unavailable'
     | 'timeout' | 'cancelled' | 'error' | 'limit' | 'missing-output'
   type ExecutionResult = { diagnostics: readonly Diagnostic[] } & (
     { status: 'ok'; outputs: readonly { name: string; bytes: Uint8Array }[] } |
@@ -63,6 +65,9 @@ declare module 'vsidian-addon-sdk' {
     readonly renderers?: {
       register(renderer: Renderer): RendererHandle
       readonly references?: {
+        query(source: Source, reference: string): Promise<{ status: 'allowed' | ReferenceFailure }>
+        read(source: Source, reference: string): Promise<ReferenceRead>
+        request(source: Source, reference: string, event: Event): Promise<ReferenceRead>
         onDidInvalidate(source: Source, listener: () => void): { dispose(): void }
       }
       readonly execution?: {

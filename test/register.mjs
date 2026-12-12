@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm'
 
 const manifest = JSON.parse(readFileSync('package.json', 'utf8'))
 
-export async function register() {
+export async function register(platform = process.platform, entry = manifest.main) {
   const extension = { id: manifest.publisher + '.' + manifest.name }
   const subscriptions = []
   let definition
@@ -21,8 +21,8 @@ export async function register() {
     return { exports: host, activate: async () => host }
   } } }
   const module = { exports: {} }
-  runInNewContext(readFileSync(manifest.main, 'utf8'), {
-    module, process: { platform: process.platform }, setTimeout, clearTimeout, TextDecoder, URL, AbortController,
+  runInNewContext(readFileSync(entry, 'utf8'), {
+    module, process: { platform }, setTimeout, clearTimeout, TextDecoder, URL, AbortController,
     require(id) { assert.equal(id, 'vscode'); return vscode },
   })
   await module.exports.activate({ extension, subscriptions })

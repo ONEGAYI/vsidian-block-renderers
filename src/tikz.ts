@@ -113,8 +113,21 @@ export function createTikz(sdk: EditorSdk) {
         container.textContent = text('compiling')
         const { result, document } = await pending
         if (signal.aborted) return
+        if ('reference' in result && result.reference && result.status !== 'no-source') {
+          const retry = result.status === 'permission-required' || result.status === 'denied'
+          fallback(container, code, result.status === 'permission-required' ? 'readRequired' :
+            result.status === 'denied' ? 'readDenied' : result.status === 'not-found' ? 'readMissing' :
+              result.status === 'too-large' ? 'readLarge' : 'readFailed')
+          const file = container.ownerDocument.createElement('bdi')
+          file.style.cssText = 'margin-inline:8px;overflow-wrap:anywhere'
+          file.textContent = result.reference
+          container.append(file)
+          if (retry) action(container, 'approveRead', run)
+          return
+        }
         switch (result.status) {
           case 'ok': return show(container, job, systemOutput(result))
+          case 'too-large': return fallback(container, code, 'readLarge')
           case 'permission-required':
           case 'denied':
           case 'cancelled':

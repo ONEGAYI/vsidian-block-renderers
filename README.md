@@ -38,6 +38,8 @@
 
 片段使用独立的「系统 LaTeX 导言区」。含 `\documentclass` 的完整文档保留自己的类与导言，只取第一页。试试[完整文档](examples/tikz/basic.md#完整文档)、[RC 滤波器](examples/tikz/circuitikz.md)和[采样折线](examples/tikz/pgfplots.md)。系统引擎需要含 V11、V12 的本体开发版和 TeX Live 2025 的对应安装文件，不能任意调用整套安装环境。见 [R07 的组合和实测范围](docs/research/r07.md)。
 
+**用外部数据绘图**：打开[采样表、子图和 PNG 图例](examples/tikz/external-data.md)。路径相对写有围栏的笔记，即使它被另一篇笔记嵌入。单独打开文件也可以；首次读取目录外的文件时，点「允许读取」核对目标，再分别允许程序执行。撤销请到「Vsidian 设置 → 权限管理」。Remote SSH 使用远端文件和工具，支持范围见 [R08 实装记录](docs/research/r08.md)。
+
 ## 修正绘图错误
 
 打开 [TikZ 错例](examples/tikz/basic.md#定位绘图错误)或 [WaveDrom 错例](examples/wavedrom/timing.md#反例不能用表达式生成波形)。绘图失败时会保留源码，展开「详细日志」可查原始错误。「重新渲染」只重试这一块。

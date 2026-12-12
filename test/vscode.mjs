@@ -17,7 +17,9 @@ export async function webviewWith(page, text) {
 }
 
 // 使用单独的 profile 和扩展目录。安装与启动均不指向用户的 VS Code 数据。
-export async function launchInstalled(notes, { theme = 'Default Dark Modern', customDialogs = false, testPath } = {}) {
+export async function launchInstalled(notes, {
+  theme = 'Default Dark Modern', customDialogs = false, testPath, singleFile = false,
+} = {}) {
   ensureTestDesktop()
   const executablePath = process.env.VSIDIAN_TEST_VSCODE_PATH
   const host = process.env.VSIDIAN_VSIX
@@ -29,7 +31,8 @@ export async function launchInstalled(notes, { theme = 'Default Dark Modern', cu
   const profile = join(dir, 'profile')
   mkdirSync(workspace)
   mkdirSync(join(profile, 'User'), { recursive: true })
-  for (const [name, text] of Object.entries(notes)) writeFileSync(join(workspace, name), text)
+  const files = typeof notes === 'function' ? notes(workspace) : notes
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(workspace, name), text)
   writeFileSync(join(profile, 'User/settings.json'), JSON.stringify({
     // 授权用真实 VS Code 确认框；测试只操作隔离窗口内可见的按钮。
     ...(customDialogs ? { 'window.dialogStyle': 'custom' } : {}),
@@ -58,7 +61,7 @@ export async function launchInstalled(notes, { theme = 'Default Dark Modern', cu
   const app = await _electron.launch({
     executablePath, env,
     args: [...args, '--disable-workspace-trust', '--disable-updates', '--skip-release-notes',
-      '--skip-welcome', '--locale=en', workspace, join(workspace, Object.keys(notes)[0])],
+      '--skip-welcome', '--locale=en', ...(singleFile ? [] : [workspace]), join(workspace, Object.keys(files)[0])],
   })
   const page = await app.firstWindow()
   // 首帧数据加载完后骨架仍可能覆盖正文一整个扫光周期；测试窗口按减弱动效模式退场。
