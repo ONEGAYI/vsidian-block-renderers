@@ -10,7 +10,8 @@ assert.ok(packages, 'Set TIKZ_PACKAGE_DIR to the folder containing 0.4.0/')
 const fence = source => ['```tikz', source, '```'].join('\n')
 const note = ['# TikZ', fence(documentSource), ...drawings.map(({ source }) => fence(source)), 'End'].join('\n\n')
 const { app, page, dir } = await launchInstalled({ 'sketches.md': note })
-const shot = name => page.screenshot({ path: join(dir, name + '.jpg'), type: 'jpeg', quality: 76 })
+const watchdog = setTimeout(() => { console.error('Profile timeout'); process.exit(1) }, 120000)
+const shot = name => page.screenshot({ path: join(dir, name + '.jpg'), type: 'jpeg', quality: 76, scale: 'css' })
 let settings, editor
 try {
   await page.locator('[aria-label*="Vsidian"]').first().waitFor()
@@ -92,6 +93,7 @@ try {
   assert.ok((await images.nth(4).evaluate(inspectWave)).labels.includes('用户线路'))
   await shot('reading')
 } catch (error) {
+  console.error(error)
   await shot('failure')
   for (const frame of [editor, settings]) {
     if (frame && !frame.isDetached()) console.log((await frame.locator('body').innerText()).slice(-1500))
@@ -99,4 +101,5 @@ try {
   throw error
 } finally {
   await app.close()
+  clearTimeout(watchdog)
 }

@@ -13,7 +13,9 @@ const normalized = path => process.platform === 'win32' ? resolve(path).toLowerC
 const once = process.argv.includes('--once')
 const full = { name: 'full', source: documentSource }
 const colors = process.argv.includes('--appearance')
-const samples = colors ? [{ name: 'timeline', source: appearance }, full]
+const workspace = process.argv.includes('--workspace')
+const samples = workspace ? [drawings.find(item => item.name === 'lab'), full]
+  : colors ? [{ name: 'timeline', source: appearance }, full]
   : once || process.argv.includes('--pair') ? [drawings[0], full] : [...drawings, full, ...specialist]
 const fence = sample => ['```tikz', sample.source, '```'].join('\n')
 const note = ['# Drawings', ...samples.map(fence), 'End'].join('\n\n')
@@ -152,6 +154,33 @@ try {
     if (sample.name === 'pgfplots') assert.ok(details.colors.includes('#008080') && details.uses >= 11)
   }
   await shot('rendered')
+  if (workspace) {
+    // 系统图中的汉字为字形轮廓。换成更长的标签，核对解码宽度；完整文档不吃设置导言区。
+    const initial = await images.first().evaluate(displayPaint)
+    const triangle = await images.last().evaluate(displayPaint)
+    const preambleLabel = 'System LaTeX preamble'
+    await page.getByRole('tab').filter({ hasText: 'Vsidian Settings' }).click()
+    settings = await webviewWith(page, 'Renderer types')
+    await text(settings, 'Current workspace').first().click()
+    if (!await text(settings, preambleLabel).isVisible()) await text(settings, 'TikZ').first().click()
+    const field = settings.getByRole('textbox', { name: preambleLabel, exact: true })
+    if (!await field.isVisible()) await text(settings, preambleLabel).click()
+    assert.equal(await field.inputValue(), preamble('系统线路'))
+    await field.fill(preamble('当前工作区的系统线路'))
+    await button(settings, 'Save system LaTeX preamble').click()
+    await button(settings, 'Inherit system LaTeX preamble').waitFor()
+    await noteTab.click()
+    await editor.waitForFunction(width => {
+      const note = [...document.querySelectorAll('img[alt="TikZ"]')].filter(img => img.offsetWidth)
+      return note.length === 2 && note[0].naturalWidth > width + 50
+    }, initial.naturalWidth, { timeout: 45000 })
+    await images.nth(1).waitFor({ timeout: 45000 })
+    const project = await images.first().evaluate(displayPaint)
+    const currentTriangle = await images.last().evaluate(displayPaint)
+    assert.deepEqual([currentTriangle.naturalWidth, currentTriangle.ink], [triangle.naturalWidth, triangle.ink])
+    console.log('System label widths:', initial.naturalWidth, project.naturalWidth, 'triangle:', currentTriangle.naturalWidth)
+    await shot('workspace')
+  }
   if (colors) {
     await images.first().hover()
     await button(editor, 'Open in popup').click()

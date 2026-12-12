@@ -24,7 +24,7 @@ export async function webviewWith(page, text) {
 
 // 使用单独的 profile 和扩展目录。安装与启动均不指向用户的 VS Code 数据。
 export async function launchInstalled(notes, {
-  theme = 'Default Dark Modern', customDialogs = false, testPath, singleFile = false, keybindings = [],
+  theme = 'Default Dark Modern', customDialogs = false, testPath, singleFile = false, keybindings = [], upgradeFrom,
 } = {}) {
   ensureTestDesktop()
   const executablePath = process.env.VSIDIAN_TEST_VSCODE_PATH
@@ -54,25 +54,34 @@ export async function launchInstalled(notes, {
     { key: 'f8', command: 'onegayi.vsidian.openSettings' },
     ...keybindings,
   ]))
-  const args = ['--user-data-dir', profile, '--extensions-dir', join(dir, 'extensions')]
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
   delete env.VSCODE_IPC_HOOK_CLI
   const cli = join(dirname(executablePath), 'resources/app/out/cli.js')
-  for (const vsix of [host, resolve('dist/block-renderers.vsix')]) {
-    execFileSync(executablePath, [cli, '--ms-enable-electron-run-as-node', ...args, '--install-extension', vsix], {
-      windowsHide: true, stdio: 'inherit', timeout: 60000, env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
+  async function start(folder, addon) {
+    const extensions = join(dir, folder)
+    const args = ['--user-data-dir', profile, '--extensions-dir', extensions]
+    for (const vsix of [host, addon]) {
+      execFileSync(executablePath, [cli, '--ms-enable-electron-run-as-node', ...args, '--install-extension', vsix], {
+        windowsHide: true, stdio: 'inherit', timeout: 60000, env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
+      })
+    }
+    if (testPath) env[Object.keys(env).find(key => key.toUpperCase() === 'PATH') ?? 'PATH'] = testPath(dir)
+    const app = await _electron.launch({
+      executablePath, env,
+      args: [...args, '--disable-workspace-trust', '--disable-updates', '--skip-release-notes',
+        '--skip-welcome', '--locale=en', ...(singleFile ? [] : [workspace]), join(workspace, Object.keys(files)[0])],
     })
+    const page = await app.firstWindow()
+    // 首帧数据加载完后骨架仍可能覆盖正文一整个扫光周期；测试窗口按减弱动效模式退场。
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    page.setDefaultTimeout(15000)
+    return { app, page, dir, extensions }
   }
-  if (testPath) env[Object.keys(env).find(key => key.toUpperCase() === 'PATH') ?? 'PATH'] = testPath(dir)
-  const app = await _electron.launch({
-    executablePath, env,
-    args: [...args, '--disable-workspace-trust', '--disable-updates', '--skip-release-notes',
-      '--skip-welcome', '--locale=en', ...(singleFile ? [] : [workspace]), join(workspace, Object.keys(files)[0])],
-  })
-  const page = await app.firstWindow()
-  // 首帧数据加载完后骨架仍可能覆盖正文一整个扫光周期；测试窗口按减弱动效模式退场。
-  await page.emulateMedia({ reducedMotion: 'reduce' })
-  page.setDefaultTimeout(15000)
-  return { app, page, dir }
+  // 同 ID、同版号的两个研发 VSIX 必须分目录安装。只复用本轮的 profile 与工作区。
+  if (upgradeFrom) {
+    const previous = await start('previous-extensions', resolve(upgradeFrom.vsix))
+    try { await upgradeFrom.prepare(previous) } finally { await previous.app.close() }
+  }
+  return start('extensions', resolve('dist/block-renderers.vsix'))
 }

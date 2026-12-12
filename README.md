@@ -1,6 +1,20 @@
 # Vsidian Block Renderers
 
-在 [Vsidian](https://github.com/ONEGAYI/vsidian) 里用 Markdown 围栏画图。随包的 **WaveDrom** 可以绘制[时序图](examples/wavedrom/timing.md)、[寄存器位域图](examples/wavedrom/register.md)和[逻辑电路图](examples/wavedrom/logic.md)。**便携 TikZ** 首次使用时需下载或导入运行包。绘图在本地完成，源码不发往在线服务。
+在 [Vsidian](https://github.com/ONEGAYI/vsidian) 里写 Markdown 围栏，离开围栏就能看到波形、电路或论文插图。笔记里仍是可编辑的源码，不用另存和同步图片。绘图在执行机完成，不把源码发往在线渲染服务。
+
+## 安装与选择引擎
+
+**开发版 0.1.0**，尚未正式发布。先在 VS Code 中从 VSIX 安装配套的 Vsidian 开发版，再安装[本地构建](#本地构建)的 `dist/block-renderers.vsix`。本轮实测的是 VS Code 1.82.3 和 Vsidian 1.17.0 开发构建 `8e1dc668`；仅凭相同的版本号不能确定已具备所需的图形服务。
+
+| 想画什么 | 围栏标识 | 需要准备什么 |
+| --- | --- | --- |
+| [时序](examples/wavedrom/timing.md)、[寄存器](examples/wavedrom/register.md)、[逻辑门](examples/wavedrom/logic.md) | `wavedrom`、`wavejson` | WaveDrom 3.11.1 随组件安装 |
+| [TikZ 片段](examples/tikz/basic.md)、[中文与公式](examples/tikz/chinese.md)、[电路](examples/tikz/circuitikz.md)、[折线图](examples/tikz/pgfplots.md) | `tikz`、`tikzjax` | 默认用便携引擎。下载或导入 TikZJax Next 0.4.0，也可沿用 0.3.0 |
+| 上述 TikZ 图、完整文档、[引用外部文件的图](examples/tikz/external-data.md) | 同上 | 选择系统 LaTeX，配置 TeX Live 2025 的 XeLaTeX 和 dvisvgm，并按提示授权 |
+
+围栏标识不区分大小写。两种 TikZ 引擎选其一，不会自动切换。实测组合、未验范围与截图见[双引擎联合验证](docs/research/r14.md)。
+
+## 先试一张 WaveDrom 波形
 
 打开[时序图样例](examples/wavedrom/timing.md)，或把以下内容贴入笔记：
 
@@ -12,11 +26,9 @@
 
 每块选择一种数据：时序图用 `signal`，寄存器用 `reg`，逻辑电路用 `assign`。两种围栏标识 `wavedrom` 和 `wavejson` 都接受严格 JSON 和 JSON5（单引号、无引号键名、注释、尾逗号）。函数、调用和表达式不会执行，出错的块保留源码。
 
-**开发版 0.1.0**：随包提供 WaveDrom 3.11.1。围栏标识忽略大小写，别名需要含 V10 的本体开发版。扩展 ID 为 `ONEGAYI.vsidian-block-renderers`，尚未正式发布。
-
 ## 第一次画 TikZ
 
-打开[便携样例](examples/tikz/portable.md)，点「前往 TikZ 设置」。页面会展开 TikZ，定位到「TikZ 运行包」。点「下载」取用上游原件，完成后回到笔记即可看到带中文和公式的两个节点。打开笔记本身不会触发下载。`tikz` 和 `tikzjax` 均忽略大小写。
+打开[便携样例](examples/tikz/portable.md)，点「前往 TikZ 设置」。页面会展开 TikZ，定位到「TikZ 运行包」。点「下载」取用上游原件，完成后回到笔记即可看到带中文和公式的两个节点。打开笔记本身不会触发下载。
 
 一条绘图指令也可以单独成图：
 
@@ -36,9 +48,11 @@
 2. 分别点 XeLaTeX 和 dvisvgm 的「配置」。「自动识别」只填草稿，多个结果可按版本和完整路径选择，也可手填。核对后点「保存」。两条路径只保存在执行机；「重新检测」不改路径。
 3. 返回笔记，点「允许执行」，逐项核对当前笔记和两个程序。取消时保留源码。切换引擎、保存程序路径都不等于授权。
 
-片段使用独立的「系统 LaTeX 导言区」。含 `\documentclass` 的完整文档保留自己的类与导言，只取第一页。试试[完整文档](examples/tikz/basic.md#完整文档)、[RC 滤波器](examples/tikz/circuitikz.md)和[采样折线](examples/tikz/pgfplots.md)。系统引擎需要含 V11、V12 的本体开发版和 TeX Live 2025 的对应安装文件，不能任意调用整套安装环境。见 [R07 的组合和实测范围](docs/research/r07.md)。
+片段使用独立的「系统 LaTeX 导言区」。含 `\documentclass` 的[完整文档](examples/tikz/basic.md#完整文档)保留自己的类与导言，只取第一页。系统引擎在隔离目录中运行，可用的宏包和字体限于[已核验的安装文件](docs/research/r07.md#出图与兼容范围)。
 
 **用外部数据绘图**：打开[采样表、子图和 PNG 图例](examples/tikz/external-data.md)。路径相对写有围栏的笔记，即使它被另一篇笔记嵌入。单独打开文件也可以；首次读取目录外的文件时，点「允许读取」核对目标，再分别允许程序执行。撤销请到「Vsidian 设置 → 权限管理」。Remote SSH 使用远端文件和工具，支持范围见 [R08 实装记录](docs/research/r08.md)。
+
+试试[同页混排](examples/mixed.md)：复制整个 `examples` 目录，保留子目录结构。在系统引擎下，分别允许主文和通道 B 执行后，应看到上升的橙柱和下降的蓝柱。便携引擎不读取外部文件，即使两份 `trace.tex` 都在，也会报告找不到文件；波形、采样窗口和 Mermaid 仍可查看。
 
 ## 数据改了，图何时更新？
 
@@ -80,7 +94,7 @@ npm test
 npm run package
 ```
 
-产物为 `dist/block-renderers.vsix`。先安装匹配的 Vsidian，再安装组件；隔离实装测试见 [R02 编辑与引用](docs/research/r02.md)和 [R03 三类图与错误隔离](docs/research/r03.md)。
+产物为 `dist/block-renderers.vsix`，扩展 ID 为 `ONEGAYI.vsidian-block-renderers`。隔离实装测试见 [R02 编辑与引用](docs/research/r02.md)、[R03 三类图与错误隔离](docs/research/r03.md)和 [R14 脱机导入与升级](docs/research/r14.md#复验)。
 
 按 R12、R13 的环境说明备好测试宿主、运行包和 XeLaTeX。用 `npm run test:images` 检查单图，用 `npm run test:markdown` 检查通用 Markdown。PDF 分别运行 `node test/installedPdf.mjs`（便携）与 `node test/installedPdf.mjs --system`（系统）。
 
