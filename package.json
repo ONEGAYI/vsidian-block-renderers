@@ -46,6 +46,7 @@
     "test:portable": "node test/portable.mjs",
     "test:inputs": "node test/installedInputs.mjs",
     "test:system": "node test/installedSystem.mjs",
+    "test:external": "node test/installedExternal.mjs --single && node test/installedExternal.mjs",
     "test:runtime": "node test/installedPortable.mjs",
     "test:settings": "node test/installedSettings.mjs && node test/installedSettings.mjs --light",
     "vscode:prepublish": "npm run typecheck && npm run build",
