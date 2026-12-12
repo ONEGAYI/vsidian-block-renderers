@@ -1,0 +1,21 @@
+// 供纯页面和已安装扩展共用。每次从浏览器实际解码的图片取标签和像素。
+export async function inspectWave(img) {
+  await img.decode()
+  const canvas = document.createElement('canvas')
+  canvas.width = img.naturalWidth
+  canvas.height = img.naturalHeight
+  const ctx = canvas.getContext('2d')
+  ctx.drawImage(img, 0, 0)
+  const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data
+  let ink = 0
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (pixels[i + 3] && pixels[i] + pixels[i + 1] + pixels[i + 2] < 480) ink++
+  }
+  const viewport = img.parentElement
+  const svg = new DOMParser().parseFromString(decodeURIComponent(img.src.split(',')[1]), 'image/svg+xml')
+  return {
+    labels: Array.from(svg.querySelectorAll('text'), node => node.textContent),
+    ink,
+    scrollable: viewport.scrollWidth > viewport.clientWidth && getComputedStyle(viewport).overflowX === 'auto',
+  }
+}

@@ -1,6 +1,6 @@
 # Vsidian Block Renderers 首版规格
 
-**状态**：2026-12-12 方案已确认，待实施。[术语与 ADR](../../CONTEXT.md) · [实施拆分](implementation.md) · [平台 API 规格（本轮审阅版）](https://github.com/ONEGAYI/vsidian/blob/aa19c02db826223242c4e7cad9d881e78a87ab0d/docs/specs/addon-rendering-services.md)
+**状态**：2026-12-12 方案已确认，分阶段实施中。[术语与 ADR](../../CONTEXT.md) · [实施拆分](implementation.md) · [平台 API 规格（本轮审阅版）](https://github.com/ONEGAYI/vsidian/blob/aa19c02db826223242c4e7cad9d881e78a87ab0d/docs/specs/addon-rendering-services.md)
 
 ## 1. 产品范围
 
