@@ -133,17 +133,27 @@ public static class HiddenDesktopHost {
     static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")]
     static extern IntPtr GetThreadDesktop(uint threadId);
+    static string CheckedStationName(IntPtr station) {
+        var name = new StringBuilder(512);
+        uint needed;
+        if (station == IntPtr.Zero || !GetUserObjectInformation(station, 2, name, 1024, out needed) ||
+            name.Length == 0 || String.Equals(name.ToString(), "WinSta0", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Windows clipboard isolation check failed");
+        return name.ToString();
+    }
     // 在 Playwright 子进程侧验证实际继承的窗口站和桌面，而不是只检查环境标记。
     public static void Verify() {
         var expected = Environment.GetEnvironmentVariable("VSIDIAN_INSTALLED_DESKTOP");
+        var station = CheckedStationName(GetProcessWindowStation());
         uint needed;
         var actual = new StringBuilder(512);
         if (Environment.UserInteractive || String.IsNullOrEmpty(expected) ||
+            station != Environment.GetEnvironmentVariable("VSIDIAN_INSTALLED_STATION") ||
             !expected.StartsWith("VsidianTest-", StringComparison.Ordinal) ||
             !GetUserObjectInformation(GetThreadDesktop(GetCurrentThreadId()), 2, actual, 1024, out needed) ||
             actual.ToString() != expected)
             throw new InvalidOperationException("Windows desktop isolation check failed");
-        Console.Error.WriteLine("[testHost] desktop verified: " + expected);
+        Console.Error.WriteLine("[testHost] desktop verified: " + expected + " station=" + station);
     }
     public static int Run(string executable, string[] args, string cwd, int parentPid) {
         string name = "VsidianTest-" + Guid.NewGuid().ToString("N");
@@ -156,14 +166,10 @@ public static class HiddenDesktopHost {
             {
                 IntPtr originalStation = GetProcessWindowStation();
                 if (originalStation == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "GetProcessWindowStation failed");
-                // 普通权限只能由系统按登录会话命名；并行宿主仍经会话内互斥协调剪贴板。
+                // 默认窗口站与用户隔离；使用测试剪贴板的用例须串行。
                 station = CreateWindowStation(null, 0, 0x10000000, IntPtr.Zero); // GENERIC_ALL
                 if (station == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateWindowStation failed");
-                var stationNameBuffer = new StringBuilder(512);
-                uint needed;
-                if (!GetUserObjectInformation(station, 2, stationNameBuffer, 1024, out needed))
-                    throw new Win32Exception(Marshal.GetLastWin32Error(), "Get window station name failed");
-                stationName = stationNameBuffer.ToString();
+                stationName = CheckedStationName(station);
                 if (!SetProcessWindowStation(station)) throw new Win32Exception(Marshal.GetLastWin32Error(), "SetProcessWindowStation failed");
                 try {
                     desktop = CreateDesktop(name, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero);
@@ -186,6 +192,7 @@ public static class HiddenDesktopHost {
             var startup = new STARTUPINFO();
             startup.cb = Marshal.SizeOf(typeof(STARTUPINFO));
             Environment.SetEnvironmentVariable("VSIDIAN_INSTALLED_DESKTOP", name);
+            Environment.SetEnvironmentVariable("VSIDIAN_INSTALLED_STATION", stationName);
             startup.lpDesktop = stationName + "\\" + name;
             startup.dwFlags = 0x100; // STARTF_USESTDHANDLES
             startup.hStdInput = input;
