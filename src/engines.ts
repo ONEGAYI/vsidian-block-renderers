@@ -13,6 +13,7 @@ export function engineStatus(state: Snapshot, prefs: Preferences['tikz']): Expan
     const tool = programs.find(name => tools[name] !== 'available')
     if (!tool) return { tone: 'ready', text: messages.toolsReady }
     if (tools[tool] === 'checking') return { tone: 'neutral', text: messages.checking }
+    if (tools[tool] === 'unavailable') return { tone: 'warning', text: messages.toolUnavailable }
     return { tone: 'warning', text: messages[tool] }
   }
   const status = state.runtime?.status

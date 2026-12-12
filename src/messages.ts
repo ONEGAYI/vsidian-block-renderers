@@ -2,6 +2,9 @@ const text = (en: string, zh: string) => ({ en, 'zh-cn': zh })
 
 export const messages = {
   types: text('Renderer types', '渲染类型'),
+  permissions: text('Manage permissions', '管理权限'),
+  resourceFailed: text('Could not load runtime details.', '无法加载运行包信息。'),
+  retry: text('Retry', '重试'),
   builtIn: text('Built in', '已内置'),
   engine: text('WaveDrom engine', 'WaveDrom 引擎'),
   appearance: text('Appearance', '外观'),

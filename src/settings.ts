@@ -12,7 +12,7 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, className: string) 
   return element
 }
 
-defineAddonPage<SettingsSdk>(publisher + '.' + name, async sdk => {
+defineAddonPage<SettingsSdk>(publisher + '.' + name, sdk => {
   const root = sdk.mountRoot()
   if (!root) return
   const context = sdk.settingsContext
@@ -24,8 +24,10 @@ defineAddonPage<SettingsSdk>(publisher + '.' + name, async sdk => {
   }
 
   const group = node('section', 'br-types')
-  const heading = node('h3', 'br-heading')
-  group.append(heading)
+  const header = node('div', 'br-heading')
+  const heading = node('h3', '')
+  header.append(heading)
+  group.append(header)
   let active = true
   sdk.onDispose(() => { active = false })
   let scope = context.scopeState().scope
@@ -33,8 +35,14 @@ defineAddonPage<SettingsSdk>(publisher + '.' + name, async sdk => {
   const prefs = () => scope === 'user' ? state.user : state.effective
   const refresh: (() => void)[] = []
   const targets = new Map<string, HTMLElement>()
-  const files = await resourcePanel(sdk, ui)
-  if (!active) return
+  if (ui.managePermissions) {
+    const manage = node('button', 'br-button')
+    manage.type = 'button'
+    manage.onclick = () => { if (active) ui.managePermissions?.() }
+    header.append(manage)
+    refresh.push(() => { manage.textContent = t('permissions') })
+  }
+  let files: ReturnType<typeof resourcePanel> | undefined
 
   const render = () => {
     heading.textContent = t('types')
@@ -225,6 +233,7 @@ defineAddonPage<SettingsSdk>(publisher + '.' + name, async sdk => {
     }
     state = latest
     scope = context.scopeState().scope
+    if (state.runtime) files = resourcePanel(sdk, ui)
     ids.forEach(mount)
     root.append(group)
     if (files) root.append(files.section)
@@ -241,5 +250,7 @@ defineAddonPage<SettingsSdk>(publisher + '.' + name, async sdk => {
       if (target.kind === 'group' && element instanceof HTMLDetailsElement) element.open = true
       context.revealTarget?.(target, element)
     })
+    // 先交付设置与定位目标；资源目录的执行机查询不占用设置页装载期。
+    void files?.load()
   })
 })

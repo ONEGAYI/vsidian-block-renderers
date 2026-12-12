@@ -60,7 +60,7 @@ try {
     await area.evaluate(el => el.scrollIntoView({ block: 'center' }))
     const layout = await area.evaluate(el => {
       const box = el.getBoundingClientRect()
-      const heading = el.querySelector('h3').getBoundingClientRect()
+      const heading = el.querySelector('.br-heading').getBoundingClientRect()
       const input = el.querySelector('input[type=text]').getBoundingClientRect()
       return {
         width: box.width, background: getComputedStyle(el).backgroundColor,
@@ -88,6 +88,11 @@ try {
     const window = await app.browserWindow(page)
     await window.evaluate(win => { win.unmaximize(); win.setSize(740, 760) })
     await captureSettings('light-zh')
+    const manage = settings.getByRole('button', { name: '管理权限', exact: true })
+    if (await manage.count()) {
+      await manage.scrollIntoViewIfNeeded()
+      await shot('permissions-zh')
+    }
     if (testPath) {
       const system = tikz().getByRole('radio', { name: '系统 LaTeX', exact: true })
       const click = name => settings.getByRole('button', { name, exact: true }).click()

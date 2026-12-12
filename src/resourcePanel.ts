@@ -24,6 +24,8 @@ function failure(reason?: string): Key {
 }
 
 function cacheControl(sdk: SettingsSdk, panel: HTMLDetailsElement, text: (key: Key) => string) {
+  let active = true
+  sdk.onDispose(() => { active = false })
   const area = node('div', 'br-cache br-list')
   const title = node('strong', '')
   const stats = node('span', 'br-note')
@@ -48,10 +50,11 @@ function cacheControl(sdk: SettingsSdk, panel: HTMLDetailsElement, text: (key: K
         + (state.diskHits ? ' · ' + text('diskHits') + ': ' + state.diskHits : '')
   }
   async function refresh(action: 'info' | 'clear') {
-    if (pending) return
+    if (!active || pending) return
     pending = true
     render()
     const response = await sdk.channel.request('renderers.cache', { action })
+    if (!active) return
     state = response.ok ? response.result as typeof state : undefined
     pending = false
     render()
@@ -61,24 +64,28 @@ function cacheControl(sdk: SettingsSdk, panel: HTMLDetailsElement, text: (key: K
   return { area, render }
 }
 
-export async function resourcePanel(sdk: SettingsSdk, ui: Controls) {
+export function resourcePanel(sdk: SettingsSdk, ui: Controls) {
   let active = true
-  sdk.onDispose(() => { active = false })
+  let poll: ReturnType<typeof setInterval> | undefined
+  sdk.onDispose(() => { active = false; clearInterval(poll) })
   async function request(data: object): Promise<Response> {
     const response = await sdk.channel.request('resources.manage', data, { timeoutMs: 300000 })
     return response.ok ? response.result as Response : { ok: false, reason: response.reason }
   }
-  const info = await request({ action: 'info' })
-  if (!active || !info.ok) return
-  let state = info.state
-  let source = info.source
+  let state: State | undefined
+  let source: Response['source']
+  let updatePack: (() => void) | undefined
+  let loading = true
   let required = true
   let busy = false
-  let feedback: Key | undefined = source ? undefined : 'sourceError'
+  let feedback: Key | undefined
   const text = (key: Key) => messages[key][sdk.locale?.get().startsWith('zh') ? 'zh-cn' : 'en']
   const host = () => state?.remote ? text('remote') + ' · ' + state.host : text('local')
   const selected = () => state?.versions.find(v => v.resource === resource && v.selected)
-  const summary = () => ({ label: messages.migration, status: { tone: 'neutral' as const, text: host() } })
+  const summary = () => ({
+    label: messages.migration,
+    status: { tone: 'neutral' as const, text: loading ? text('checking') : state ? host() : text('resourceFailed') },
+  })
   const section = node('section', 'br-migration')
   const row = ui.expandable(summary())
   section.append(row.element)
@@ -93,14 +100,6 @@ export async function resourcePanel(sdk: SettingsSdk, ui: Controls) {
     labels.push([el, key])
     return el
   }
-  for (const mode of ['auto', 'upstream', 'custom'] as const) {
-    if (mode === 'custom' && !info.customSupported) continue
-    const option = node('option', '')
-    option.value = mode
-    select.append(label(option, mode))
-  }
-  select.value = source?.mode ?? ''
-  url.value = source?.mode === 'custom' ? source.baseUrl : ''
   const sourceRow = node('label', 'br-list')
   sourceRow.append(label(node('span', 'br-title'), 'downloadSource'), select)
   const form = node('form', 'br-form')
@@ -125,11 +124,17 @@ export async function resourcePanel(sdk: SettingsSdk, ui: Controls) {
   transfers.append(button('check'), button('download'), button('import'), button('export'), button('exportAll'),
     label(cancel, 'cancel'))
   const cache = cacheControl(sdk, row.element, text)
-  area.append(sourceRow, form, folders, directory, transfers, status, cache.area)
+  area.append(cache.area)
 
   // 公共资源行保留版本选择、进度、下载、导入与移除确认。来源草稿不能
   // 使它误用旧地址；只有宿主保存成功的来源才可用于下载。
   const pack = node('fieldset', 'br-pack')
+  const notice = node('span', 'br-note')
+  notice.setAttribute('role', 'status')
+  const retry = node('button', 'br-button')
+  retry.type = 'button'
+  retry.onclick = () => { if (!loading) void load() }
+  pack.append(notice, ' ')
   const options = (): Package => ({
     kind: 'package', resource, label: messages.pack, description: messages.components, required,
     source: source?.mode === 'auto' ? undefined : source?.mode,
@@ -138,15 +143,50 @@ export async function resourcePanel(sdk: SettingsSdk, ui: Controls) {
       render()
     },
   })
-  const control = ui.resource(options())
-  pack.append(control.element)
+
+  // 稳定的 fieldset 兼作缺包跳转落点。拿到执行机确认的来源后才创建下载控件，
+  // 使用最新的引擎选择；不重建其余设置，也不把等待中的自定义源当作自动源。
+  async function load() {
+    if (!active || updatePack) return
+    loading = true
+    retry.remove()
+    render()
+    const info = await request({ action: 'info' })
+    if (!active) return
+    loading = false
+    if (!info.ok) {
+      pack.append(retry)
+      return render()
+    }
+    state = info.state
+    source = info.source
+    if (!source) feedback = 'sourceError'
+    for (const mode of ['auto', 'upstream', 'custom'] as const) {
+      if (mode === 'custom' && !info.customSupported) continue
+      const option = node('option', '')
+      option.value = mode
+      select.append(label(option, mode))
+    }
+    select.value = source?.mode ?? ''
+    url.value = source?.mode === 'custom' ? source.baseUrl : ''
+    const control = ui.resource(options())
+    updatePack = () => control.update(options())
+    pack.replaceChildren(control.element)
+    area.prepend(sourceRow, form, folders, directory, transfers, status)
+    render()
+  }
 
   function render() {
     if (!active) return
-    const pending = !source || source.mode !== select.value || source.mode === 'custom' && source.baseUrl !== url.value
-    pack.disabled = !!pending || busy
     row.update(summary())
     cache.render()
+    if (!updatePack) {
+      notice.textContent = text('pack') + ' · ' + text(loading ? 'checking' : 'resourceFailed')
+      retry.textContent = text('retry')
+      return
+    }
+    const pending = !source || source.mode !== select.value || source.mode === 'custom' && source.baseUrl !== url.value
+    pack.disabled = !!pending || busy
     directory.textContent = state?.directory ?? '—'
     for (const [el, key] of labels) el.textContent = text(key)
     form.hidden = select.value !== 'custom'
@@ -168,7 +208,7 @@ export async function resourcePanel(sdk: SettingsSdk, ui: Controls) {
     feedback = 'busy'
     cancel.hidden = !['download', 'import', 'export', 'exportAll'].includes(action)
     render()
-    const poll = cancel.hidden ? undefined : setInterval(async () => {
+    poll = cancel.hidden ? undefined : setInterval(async () => {
       const { progress } = await request({ action: 'progress' })
       if (active && busy && progress && progress.total > 0) {
         status.textContent = text('busy') + ' ' + Math.floor(100 * progress.completed / progress.total) + '%'
@@ -183,7 +223,7 @@ export async function resourcePanel(sdk: SettingsSdk, ui: Controls) {
     if (result.source) {
       source = result.source
       if (source.mode === 'custom') url.value = source.baseUrl
-      control.update(options())
+      updatePack?.()
     }
     feedback = result.ok ? 'done' : failure(result.reason)
     busy = false
@@ -200,11 +240,11 @@ export async function resourcePanel(sdk: SettingsSdk, ui: Controls) {
   url.oninput = () => { feedback = undefined; render() }
   form.onsubmit = event => { event.preventDefault(); void run('source') }
   return {
-    section, pack,
+    section, pack, load,
     refresh(enabled: boolean) {
       if (enabled !== required) {
         required = enabled
-        control.update(options())
+        updatePack?.()
       }
       render()
     },
