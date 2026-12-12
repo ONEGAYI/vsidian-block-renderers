@@ -7,7 +7,7 @@
 告别「切外部软件画图 → 导出 PNG → 手动贴回笔记」的同步折磨。<br>
 笔记里永远只保留可编辑的纯文本源码，所有绘图都在本地完成，不上传云端。
 
-![Vsidian Add-on](https://img.shields.io/badge/Vsidian%20Add--on-API%201.8.0%2B-ec682e?style=flat-square)
+![Vsidian Add-on](https://img.shields.io/badge/Vsidian%20Add--on-API%201.9.0%2B-ec682e?style=flat-square)
 ![VS Code](https://img.shields.io/badge/VS%20Code-1.82.3%2B-2b1d14?style=flat-square)
 ![WaveDrom](https://img.shields.io/badge/WaveDrom-3.11.1%20%E5%86%85%E7%BD%AE-1a56db?style=flat-square)
 ![TikZ](https://img.shields.io/badge/TikZ-%E4%BE%BF%E6%90%BA%E7%A6%BB%E7%BA%BF%20%C2%B7%20%E7%B3%BB%E7%BB%9F%20LaTeX-0d8a8a?style=flat-square)
@@ -82,7 +82,9 @@
 
 ## 极速上手
 
-1. **安装扩展**：在 VS Code 中先安装配套的 [Vsidian](https://github.com/ONEGAYI/vsidian) 开发版，再安装本组件的 VSIX 安装包（可通过下方[本地构建](#本地构建)生成，或从 GitHub Actions 运行记录下载试装）。
+1. **安装扩展**（分别安装配套 Vsidian 本体与本组件）：
+   - **Vsidian 本体**：安装 `1.18+` 正式版（提供附加组件 API `1.9.0+`，可从 [Vsidian Releases](https://github.com/ONEGAYI/vsidian/releases) 或 VS Code 扩展市场获取）；更早的 `v1.17.0`（API `1.8.0`）不含配套图形渲染服务，不能替代。
+   - **本组件**：可通过下方[本地构建](#本地构建)生成 `dist/block-renderers.vsix`，或从本仓库 [CI 运行记录](https://github.com/ONEGAYI/vsidian-block-renderers/actions/workflows/ci.yml)下载 `vsix` 产物安装。
 2. **立即画第一张 WaveDrom 波形**：打开仓库样例 [examples/wavedrom/timing.md](examples/wavedrom/timing.md) 或新建 Markdown 笔记贴入 WaveDrom 代码块，离开代码块即刻出图。
 3. **按需启用 TikZ**（两种路线任选其一，打开笔记不会自动触发下载）：
    - **便携引擎**（推荐轻装）：打开 [examples/tikz/portable.md](examples/tikz/portable.md) → 点「前往 TikZ 设置」→ 在「TikZ 运行包」点「下载」→ 返回笔记即可成图。
@@ -117,7 +119,7 @@
 - **共享导言区**：常用宏包、库与宏定义可写入「便携导言区」或「系统 LaTeX 导言区」，自动插入每个 TikZ 片段的代码块声明之前；含 `\documentclass` 的完整文档会保留自身类与导言，且只取第一页。详见 [R06 验证记录](docs/research/r06.md)与 [R07 兼容范围](docs/research/r07.md#出图与兼容范围)。
 - **外观与超宽图形**：WaveDrom 与 TikZ 的「外观」（跟随编辑器 / 原始配色 / 浅色 / 深色）和「超宽图形」（横向滚动 / 等比缩小）均支持独立调整。WaveDrom 内显式写下的 `config.skin: 'default'` 或 `'dark'` 优先；TikZ 不会反转作者指定的笔色。详见 [R11 实装验证](docs/research/r11.md)与[采样时间轴样例](examples/tikz/appearance.md)。
 - **工作区覆盖与恢复**：切到「当前工作区」即可仅为当前项目覆盖引擎、导言区、开关、别名或外观；随时可点对应的「恢复用户默认」或「跟随用户默认」撤销单项目覆盖。
-- **系统工具路径核对**：在「系统 LaTeX」中分别为 XeLaTeX 和 dvisvgm 点「配置」时，「自动识别」只填草稿，多候选可按版本与完整路径选择或手填，核对后点「保存」；路径只保存在当前运行环境，「重新检查」不会改写已存路径。
+- **系统工具路径核对**：在「系统 LaTeX」中分别为 XeLaTeX 和 dvisvgm 点「配置」时，「自动识别」只填草稿，多候选可按版本与完整路径选择或手填，核对后点「保存」；路径只保存在当前运行环境，「重新检测」不会改写已存路径。
 
 </details>
 
@@ -170,7 +172,7 @@ npm exec --yes --package=@vscode/vsce@4.1.1 -- npm run package
 - **纯本地渲染，不上传源码**：WaveDrom 与两种 TikZ 引擎都在本机（或 Remote SSH 远端主机）执行，不会把笔记源码发往任何在线渲染服务；仅在你主动下载 TikZ 运行包时联网请求所选下载源。
 - **双引擎二选一，不自动回退**：便携引擎与系统 LaTeX 需按需选择，不会自动切换。便携引擎不读取外部文件，引用外部数据或完整 `\documentclass` 文档请切换至系统 LaTeX；系统引擎在隔离目录运行，可用宏包与字体以[已核验的安装范围](docs/research/r07.md#出图与兼容范围)和 [Remote SSH 支持范围](docs/research/r08.md)为准。
 - **受限模式与显式授权**：VS Code 受限模式下会禁用系统 LaTeX。切换引擎或保存工具路径均不等于授权；首次执行外部程序或读取笔记目录外的文件时会逐项确认，随时可在「Vsidian 设置 → 权限管理」撤销。
-- **开发版兼容提示**：当前为 0.1.0 开发版（本轮实测于 VS Code 1.82.3 与 Vsidian 1.17.0 开发构建 `8e1dc668`），高级设置页、定位错误与导出集成需要配套的 Vsidian 开发版支持；实测组合与未验范围见 [R14 双引擎联合验证](docs/research/r14.md)。
+- **版本与兼容提示**：本组件当前为 0.1.0 开发版，需配套 [Vsidian 1.18+](https://github.com/ONEGAYI/vsidian/releases)（附加组件公开 API `1.9.0+`；更早的 `v1.17.0` 仅含 API `1.8.0`，不含所需图形渲染与导出服务）。此前联测基线（VS Code 1.82.3 + Vsidian 开发构建 [`8e1dc668`](https://github.com/ONEGAYI/vsidian/commit/8e1dc668)）与未验范围见 [R14 双引擎联合验证](docs/research/r14.md#受测组合)。
 
 | 你想了解什么 | 直达入口 |
 | --- | --- |
