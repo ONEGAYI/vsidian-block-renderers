@@ -3,6 +3,7 @@ import parse from 'json5/lib/parse.js'
 import renderAny from 'wavedrom/render-any'
 import skin from 'wavedrom/skins/default.js'
 import stringify from 'onml/stringify.js'
+import { showFailure } from './diagnostics'
 
 type Data = Record<string, unknown>
 
@@ -127,16 +128,19 @@ export function waveDrom(sdk: EditorSdk): Renderer {
     aliases: ['wavejson'],
     caseInsensitive: true,
     modes: ['live', 'reading'],
-    exportFormats: [],
+    usesSource: true, exportFormats: [],
 
-    mount(container, code) {
+    mount: function mount(container, code, ctx) {
       const showError = (error?: unknown) => {
-        const message = document.createElement('strong')
-        message.textContent = describeError(error, sdk.locale?.get().startsWith('zh') ?? false)
-        const source = document.createElement('pre')
-        source.style.cssText = 'contain:inline-size;overflow:auto;text-align:start'
-        source.textContent = code
-        container.replaceChildren(message, source)
+        const zh = sdk.locale?.get().startsWith('zh') ?? false
+        // JSON5 2.2.3 的 SyntaxError 附带行号。图形参数错误没有位置信息。
+        const line = error instanceof SyntaxError && 'lineNumber' in error ? error.lineNumber : undefined
+        showFailure(container, ctx, code, zh, {
+          message: describeError(error, zh),
+          log: error instanceof Error ? error.toString() : (zh ? '无法解码 SVG。' : 'Cannot decode SVG.'),
+          origin: typeof line === 'number' && Number.isInteger(line) && line > 0 && line <= code.split('\n').length
+            ? { kind: 'block', line } : undefined,
+        }, () => mount(container, code, ctx))
       }
       try {
         const svg = renderWaveDrom(code)

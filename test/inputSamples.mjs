@@ -5,7 +5,8 @@ function samples(name) {
   return [...note.matchAll(/^```tikz(?:jax)?\r?\n([\s\S]*?)\r?\n```/gmi)].map(match => match[1])
 }
 
-const [circle, rectangle, formula, full] = samples('basic')
+const [circle, rectangle, formula, full, typo] = samples('basic')
+export const diagnosticSource = typo
 const [signal, lab] = samples('chinese')
 export const documentSource = full
 export const specialist = ['circuitikz', 'pgfplots'].map(name => ({ name, source: samples(name)[0] }))

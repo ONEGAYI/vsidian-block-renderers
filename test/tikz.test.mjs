@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { chromium } from 'playwright'
 import { SDK_BRIDGE_REGISTRY_GLOBAL } from '../tools/sdkBridge.mjs'
 import { inspectWave } from './paint.mjs'
-import { documentSource } from './inputSamples.mjs'
+import { diagnosticSource, documentSource } from './inputSamples.mjs'
 
 const good = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40"><rect width="80" height="12" fill="black"/><text y="30">信号</text></svg>'
 const source = '\\begin{tikzpicture}\\node{信号};\\end{tikzpicture}'
@@ -29,6 +29,7 @@ test('TikZ 缺包只导航；同一容器热恢复、损坏回退，不影响 Wa
         if (msg.type === 'boot') this.reply({ type: 'ready' })
         else {
           tasks.sent.push(msg)
+          if (window.failure) return this.reply(window.failure)
           if (!msg.source.includes('hang')) this.reply({
             type: 'ok', id: msg.id, svg: msg.source.includes(source) ? good : msg.source.match(/<svg[\s\S]*<\/svg>/)?.[0],
           })
@@ -65,7 +66,9 @@ test('TikZ 缺包只导航；同一容器热恢复、损坏回退，不影响 Wa
     await start
     const tikz = providers.get('tikz')
     const wave = providers.get('wavedrom')
-    window.render = text => tikz.mount(document.querySelector('#block'), text, { language: 'TikZ', mode: 'live' })
+    window.render = text => tikz.mount(document.querySelector('#block'), text, {
+      language: 'TikZ', mode: 'live', revealLine(line, e) { window.hit = [line, e.isTrusted]; return true },
+    })
     window.release = () => tikz.release(document.querySelector('#block'))
     window.state = () => ({ opened, loaded, aliases: tikz?.aliases, sameWave: providers.get('wavedrom') === wave })
     if (tikz) render(source)
@@ -99,6 +102,34 @@ test('TikZ 缺包只导航；同一容器热恢复、损坏回退，不影响 Wa
   const before = await page.evaluate(() => tasks.created)
   await page.evaluate(() => deliver('ready', '0.4.0', '\\def\\Label{采样}', '\\different'))
   assert.equal(await page.evaluate(() => tasks.created), before)
+  // Worker 前缀 3 行 + 用户导言 1 行 + 围栏声明 1 行 + 自动包装 2 行 + 绘图 2 行。
+  const locate = block.getByRole('button', { name: '定位错误' })
+  for (const [line, label] of [[4, '导言区 · 第 1 行'], [6, '自动包装'], [9, '第 3 行']]) {
+    await page.evaluate(({ line, code }) => {
+      window.failure = { type: 'ok', id: 1, svg: 'partial', bodyLine: 4, line,
+        firstError: 'Undefined control sequence.', log: ['TeX', '! Undefined control sequence.', 'l.' + line + ' \\draww'] }
+      render(code)
+    }, { line, code: diagnosticSource })
+    assert.equal(await block.locator('pre').textContent(), diagnosticSource)
+    assert.match(await block.innerText(), /Undefined control sequence/)
+    assert.ok((await block.innerText()).includes(label))
+    assert.equal(await locate.count(), line === 9 ? 1 : 0)
+  }
+  await locate.click()
+  assert.deepEqual(await page.evaluate(() => hit), [3, true])
+  await block.getByText('详细日志', { exact: true }).click()
+  assert.match(await block.innerText(), /l\.9 \\draww/)
+  await page.evaluate(svg => { window.failure = { type: 'ok', id: 1, svg } }, good)
+  await block.getByRole('button', { name: '重新渲染' }).click()
+  assert.ok((await image.evaluate(inspectWave)).ink > 200)
+  assert.equal(await page.evaluate(() => tasks.created), before + 4)
+  await page.evaluate(() => { window.failure = undefined; render('x'.repeat(65537)) })
+  assert.match(await block.innerText(), /源码过长/)
+  assert.equal(await locate.count(), 0)
+  await block.getByText('详细日志', { exact: true }).click()
+  assert.match(await block.innerText(), /65537.*65536/)
+  assert.equal(await page.evaluate(() => tasks.created), before + 4)
+  await page.evaluate(code => render(code), source)
   await page.evaluate(() => deliver('invalid'))
   assert.equal(await image.count(), 0)
   assert.match(await block.innerText(), /损坏/)

@@ -115,6 +115,44 @@ test('拒绝函数、调用和表达式，不执行源码；注释和字符串�
   assert.ok((await block.locator('img').evaluate(inspectWave)).labels.includes('f(x) // test'))
 })
 
+test('WaveDrom 显示原始数据和可展开的解析错误，只用当前实时预览的真实点击定位', async t => {
+  const { page, block, mount } = await openWave(t)
+  const bad = "{\n  // test\n  signal: [{wave: '01'.repeat(3)}]\n}"
+  const render = mode => block.evaluate((el, { mode, bad }) => {
+    window.renderer.mount(el, bad, { language: 'wavejson', mode,
+      revealLine(line, e) { window.hit = [line, e.isTrusted, e.target.isConnected]; return true },
+    })
+  }, { mode, bad })
+  await render('live')
+  assert.match(await block.innerText(), /第 3 行/)
+  assert.equal(await block.locator('pre').textContent(), bad)
+  assert.equal(await page.evaluate(() => renderer.usesSource), true)
+  const log = block.getByText('详细日志', { exact: true })
+  assert.doesNotMatch(await block.innerText(), /invalid character/)
+  await log.click()
+  assert.match(await block.innerText(), /JSON5: invalid character .* at 3:/)
+  assert.equal(await block.evaluate(el => el.scrollWidth), 240)
+  const locate = block.getByRole('button', { name: '定位错误' })
+  await locate.click()
+  assert.deepEqual(await page.evaluate(() => hit), [3, true, true])
+  const again = block.getByRole('button', { name: '重新渲染' })
+  await again.evaluate(el => { window.old = el })
+  await again.click()
+  assert.equal(await page.evaluate(() => old.isConnected), false)
+  assert.equal(await block.locator('pre').textContent(), bad)
+  await render('reading')
+  assert.equal(await locate.count(), 0)
+  await mount(bad)
+  assert.equal(await locate.count(), 0, '旧宿主没有公开定位入口')
+  await block.evaluate(el => renderer.mount(el, '{reg: []}', { mode: 'live', revealLine() {} }))
+  assert.equal(await locate.count(), 0, '参数检查没有可信行号')
+  await log.click()
+  assert.match(await block.innerText(), /TypeError: diagram/)
+  await mount(timing)
+  await page.evaluate(() => old.click())
+  verifyPaint(examples[0], await block.locator('img').evaluate(inspectWave))
+})
+
 test('仅处理一种图；无效参数、异常规模、伪造长度不能进入绘图循环', async t => {
   const { block, mount } = await openWave(t)
   for (const bad of [
