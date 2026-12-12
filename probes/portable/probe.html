@@ -1,0 +1,90 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>R00 · Offline render probe</title>
+<link rel="stylesheet" href="https://resources.invalid/fonts.min.css">
+<link rel="stylesheet" href="https://resources.invalid/cjk/index.css">
+<style>
+  body { font: 16px system-ui; margin: 24px; color: #111; background: white; }
+  section { margin: 10px 0 18px; }
+</style>
+<script nonce="b2ZmbGluZQ==">
+  window.TikzJaxOptions = {
+    assetBaseUrl: 'https://resources.invalid',
+    workerMode: 'blob',
+    workerPool: { enabled: false, initializationRetries: 0 },
+    maxRetries: 0,
+    renderTimeout: 20000,
+  }
+  document.addEventListener('tikzjax-load-finished', ({target}) => {
+    target.closest('section').dataset.ready = 'true'
+  })
+</script>
+<script src="https://resources.invalid/skins/default.js"></script>
+<script src="https://resources.invalid/wavedrom.min.js"></script>
+<script defer src="https://resources.invalid/tikzjax.min.js"></script>
+
+<strong>WaveDrom · timing</strong>
+<section id="timing"><div id="wave0"></div></section>
+<strong>WaveDrom · register</strong>
+<section id="register"><div id="wave1"></div></section>
+<strong>WaveDrom · logic</strong>
+<section id="logic"><div id="wave2"></div></section>
+<script nonce="b2ZmbGluZQ==">
+  // 固定数据对象；不走会求值源码的 ProcessAll / eva。
+  WaveDrom.RenderWaveForm(0, {
+    signal: [{ name: 'clk', wave: 'p...' }, { name: 'data', wave: 'x34x', data: ['A', 'B'] }],
+  }, 'wave')
+  WaveDrom.RenderWaveForm(1, {
+    reg: [{ bits: 8, name: 'DATA' }, { bits: 7, name: 'MODE' }, { bits: 1, name: 'EN' }],
+    config: { bits: 16, hspace: 480 },
+  }, 'wave')
+  WaveDrom.RenderWaveForm(2, { assign: [['Y', ['|', ['&', 'A', 'B'], 'C']]] }, 'wave')
+  // 默认皮肤含全局 text { font-family: Helvetica }，不能覆盖其他图的 TeX 字形。
+  for (const holder of document.querySelectorAll('div[id^="wave"]')) {
+    holder.attachShadow({ mode: 'open' }).append(holder.firstElementChild)
+  }
+</script>
+
+<strong>TikZ · math</strong>
+<section id="math">
+  <script type="text/tikz" data-disable-cache="true" data-show-console="true">
+    \begin{tikzpicture}
+      \node[draw] {$x^2+1$};
+    \end{tikzpicture}
+  </script>
+</section>
+<strong>TikZ · macro + arrows.meta</strong>
+<section id="macro">
+  <script type="text/tikz" data-disable-cache="true" data-show-console="true"
+          data-tikz-libraries="arrows.meta" data-add-to-preamble="\newcommand{\port}[1]{\textbf{#1}}">
+    \begin{tikzpicture}
+      \node[draw] (a) at (0,0) {\port{IN}};
+      \node[draw] (b) at (2,0) {\port{OUT}};
+      \draw[-{Stealth}] (a) -- (b);
+    \end{tikzpicture}
+  </script>
+</section>
+<strong>TikZ · 原生中文</strong>
+<section id="chinese">
+  <script type="text/tikz" data-disable-cache="true" data-show-console="true">
+    \begin{tikzpicture}
+      \node[draw] {中文};
+    \end{tikzpicture}
+  </script>
+</section>
+<strong>TikZ · 中文导言 + Noto Sans SC</strong>
+<section id="cjk">
+  <script type="text/tikz" data-disable-cache="true" data-show-console="true"
+          data-add-to-preamble='
+    \begingroup\catcode35=12 \catcode38=12 \gdef\entity{&amp;#x}\endgroup
+    \newcommand{\han}[1]{\leavevmode\hbox{%
+      \special{dvisvgm:raw <text x="{?x}" y="{?y}" font-family="Noto Sans SC Variable" font-size="10">\entity #1;</text>}%
+      \vrule height8pt depth2pt width0pt\kern10pt}}
+    \DeclareUnicodeCharacter{4E2D}{\han{4E2D}}
+    \DeclareUnicodeCharacter{6587}{\han{6587}}
+  '>
+    \begin{tikzpicture}
+      \node[draw] {中文};
+    \end{tikzpicture}
+  </script>
+</section>
