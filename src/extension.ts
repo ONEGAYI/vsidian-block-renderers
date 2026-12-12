@@ -1,5 +1,6 @@
 import * as vscode from 'vscode'
 import { cacheStore } from './cacheStore'
+import { registerConverters, type ExportConverters } from './converters'
 import { observe, readEngine, type Reader } from './runtime'
 import { migration, type Migration, type Storage } from './migration'
 import { observeTools, type ToolManager } from './tools'
@@ -17,7 +18,7 @@ interface Settings {
   }
   update(scope: Scope, patch: Record<string, unknown>): Promise<{ ok: boolean }>
   clearWorkspaceOverride(key: string): Promise<{ ok: boolean }>
-  onChanged(listener: () => void): void
+  onChanged(listener: () => void): { dispose(): void }
 }
 
 interface Setup {
@@ -28,7 +29,7 @@ interface Setup {
   storage: Storage
 }
 
-// 开发期仅声明当前消费的公开宿主契约（ONEGAYI/vsidian@664f34f1）。
+// 开发期仅声明当前消费的公开宿主契约（ONEGAYI/vsidian@a73cc00b）。
 interface Vsidian {
   registerAddon(owner: { id: string }, definition: {
     setup(context: Setup): void
@@ -36,6 +37,8 @@ interface Vsidian {
       pages: { registerEditor(page: { entry: string }): void }
       channel: Setup['channel']
       runtimeResources?: Reader
+      exportConverters?: ExportConverters
+      onDispose(callback: () => void): void
     }): void
   }): { ok: true; dispose(): void } | { ok: false; reason: string }
 }
@@ -167,17 +170,27 @@ function setup({ settings, channel, runtimeResources, storage, tools }: Setup) {
     const { ok } = await settings.update(scope, { [def.key]: next })
     return { ok, snapshot: snapshot() }
   })
+  return { snapshot, settings }
 }
 
 export function activate(context: vscode.ExtensionContext) {
   const host = vscode.extensions.getExtension<Vsidian>('onegayi.vsidian')?.exports
   if (!host) return
+  let state: ReturnType<typeof setup>
   const registration = host.registerAddon(context.extension, {
-    setup,
+    setup(ctx) { state = setup(ctx) },
     enable(ctx) {
       const reader = ctx.runtimeResources
       if (reader) ctx.channel.handle('tikz.runtime', version => readEngine(reader, version))
       ctx.pages.registerEditor({ entry: 'dist/editor.js' })
+      if (ctx.exportConverters?.supportsPreflight) {
+        const converters = registerConverters(ctx.exportConverters, state.snapshot, reader, vscode.env.language.startsWith('zh'))
+        const settings = state.settings.onChanged(converters.update)
+        ctx.onDispose(() => {
+          settings.dispose()
+          converters.dispose()
+        })
+      }
     },
   })
   if (registration.ok) context.subscriptions.push(registration)

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
+import { Worker } from 'node:worker_threads'
 
 const manifest = JSON.parse(readFileSync('package.json', 'utf8'))
 
@@ -17,15 +18,16 @@ export async function register(platform = process.platform, entry = manifest.mai
       return { ok: true, dispose() { disposed = true } }
     },
   }
-  const vscode = { extensions: { getExtension(id) {
+  const vscode = { env: { language: 'en' }, extensions: { getExtension(id) {
     assert.equal(id, 'onegayi.vsidian')
     return { exports: host, activate: async () => host }
   } } }
   const module = { exports: {} }
   runInNewContext(readFileSync(entry, 'utf8'), {
     module, process: { platform }, setTimeout, clearTimeout, TextDecoder, URL, AbortController,
-    Buffer,
+    Buffer, atob, TextEncoder,
     require(id) {
+      if (id === 'node:worker_threads') return { Worker }
       if (id === 'node:crypto') return { createHash }
       assert.equal(id, 'vscode')
       return vscode

@@ -88,15 +88,19 @@ function checkLogic(tree: unknown, root = true) {
 // 3.11.1 允许数据带富文本节点。弹窗不是隔离图片文档：只接收静态元素和片段引用，
 // 样式表仅允许引擎直接生成的根模板，并限定作用域，避免 text 规则影响相邻图表。
 const elements = new Set('defs g path line rect polygon polyline circle ellipse marker use text tspan title'.split(' '))
-function checkGraphic(node: unknown[], template: boolean) {
+function checkGraphic(node: unknown[], template: boolean, prefix: string) {
   if (template && node[0] === 'style') {
     const css = node.at(-1)
     if (typeof css !== 'string') throw new TypeError('skin')
-    node[node.length - 1] = css.replace(/(^|})([^{}]+){/g, '$1svg.WaveDrom $2{')
+    // <use> 在独立树中绘制时序字形，无法匹配 svg.WaveDrom 祖先选择器。
+    // 仅为锁版皮肤的 .s1 等字形类加独立前缀；否则时钟实心、水平线消失。
+    node[node.length - 1] = css.replace(/(^|})([^{}]+){/g, (_, before, selector) =>
+      before + (/^\.s\d+$/.test(selector) ? '.' + prefix + selector.slice(1) : 'svg.WaveDrom ' + selector) + '{')
     return
   }
   if (!elements.has(String(node[0]))) throw new TypeError('element')
   if (isRecord(node[1])) {
+    if (typeof node[1].class === 'string' && /^s\d+$/.test(node[1].class)) node[1].class = prefix + node[1].class
     for (const [key, value] of Object.entries(node[1])) {
       if (/^xmlns|^on|^xml:base/i.test(key)) throw new TypeError('attribute')
       if (/href$/i.test(key) && (node[0] !== 'use' || !/^#[\w.-]+$/.test(String(value)))) {
@@ -108,7 +112,7 @@ function checkGraphic(node: unknown[], template: boolean) {
       }
     }
   }
-  for (const child of node) if (Array.isArray(child)) checkGraphic(child, false)
+  for (const child of node) if (Array.isArray(child)) checkGraphic(child, false, prefix)
 }
 
 export function renderWaveDrom(code: string, appearance: Palette): string {
@@ -135,7 +139,7 @@ export function renderWaveDrom(code: string, appearance: Palette): string {
     throw new TypeError('dimensions')
   }
   if (width * height > 32 * 1024 * 1024) throw new RangeError('image')
-  for (const node of svg.slice(2)) if (Array.isArray(node)) checkGraphic(node, true)
+  for (const node of svg.slice(2)) if (Array.isArray(node)) checkGraphic(node, true, 'br-wave-' + chosen + '-')
   // 时序图自带底色；寄存器和电路图默认透明，需补上与引擎笔画匹配的底色。
   if (kind !== 'signal') {
     svg.splice(2, 0, ['rect', { width, height, fill: chosen === 'dark' ? '#1f1f1f' : 'white' }])
@@ -143,7 +147,7 @@ export function renderWaveDrom(code: string, appearance: Palette): string {
   return stringify(svg)
 }
 
-function describeError(error: unknown, zh: boolean) {
+export function describeError(error: unknown, zh: boolean) {
   if (error instanceof SyntaxError) return zh
     ? 'WaveDrom：请检查 JSON 或 JSON5 语法，不支持函数和表达式。'
     : 'WaveDrom: Use JSON or JSON5 data, not functions or expressions.'
@@ -217,7 +221,7 @@ export function waveDrom(sdk: EditorSdk) {
       })
       signal.addEventListener('abort', () => sub.dispose(), { once: true })
       void lookup(sdk, ctx.source, signal, {
-        engine: 'wavedrom', engineVersion: devDependencies.wavedrom, code, palette,
+        engine: 'wavedrom', engineVersion: devDependencies.wavedrom + '/glyphs-2', code, palette,
       }).then(paint)
     },
 

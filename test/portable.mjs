@@ -14,16 +14,22 @@ const dir = process.env.TIKZ_PACKAGE_DIR
 assert.ok(dir, 'Set TIKZ_PACKAGE_DIR to the tikz/ folder containing 0.4.0/ and 0.3.0/')
 const source = readFileSync('examples/tikz/portable.md', 'utf8').match(/```TikzJax\r?\n([\s\S]*?)```/)[1]
 const { definition } = await register()
-let releases, version
+let releases, version, select, converter
 const topics = new Map()
 const channel = { handle(key, fn) { topics.set(key, fn) } }
 definition.setup({ channel, runtimeResources: {
   register(items) { releases = items; return { ok: true } },
-  onChanged() {}, check: async () => ({ ok: true, value: { versions: [] } }),
+  onChanged(fn) { select = fn }, check: async () => ({ ok: true, value: { versions: [] } }),
 }, settings: {
   registerDefinitions() {}, registerPage() {}, get: () => ({ values: {}, sources: {} }), onChanged() {},
 } })
-definition.enable({ channel, pages: { registerEditor() {} }, runtimeResources: {
+definition.enable({ channel, pages: { registerEditor() {} }, onDispose() {}, exportConverters: {
+  supportsPreflight: true,
+  register(item) {
+    if (item.id === 'tikz') converter = item
+    return { dispose() {} }
+  },
+}, runtimeResources: {
   async read(resource, name) {
     const bytes = readFileSync(join(dir, version, name))
     const file = releases.find(item => item.resource === resource && item.version === version)
@@ -38,6 +44,17 @@ const browser = await chromium.launch()
 try {
   for (const entry of releases) {
     version = entry.version
+    select({ versions: [{ resource: 'tikz', version, status: 'ready', selected: true }] })
+    const signal = new AbortController().signal
+    const session = converter.createSession(signal)
+    const result = await session.convert({
+      target: { kind: 'code-fence', source: appearance }, theme: 'light', format: 'svg', output: {},
+    }, signal)
+    session.dispose()
+    assert.ok(result.ok, result.reason)
+    const vector = Buffer.from(result.bytes).toString()
+    assert.match(vector, /data:font\/woff2;base64,/)
+    assert.doesNotMatch(vector, /data:image\/svg/)
     const engine = await topics.get('tikz.runtime')(version)
     assert.ok(engine, 'Cannot load verified engine ' + version)
     const page = await browser.newPage({ offline: true, viewport: { width: 480, height: 130 }, deviceScaleFactor: 2 })
@@ -123,6 +140,14 @@ try {
     assert.ok(popup.ink > 1000 && popup.orange > 100)
     assert.ok(Math.abs(full.ink - popup.ink) < 10, '单图 SVG 栅格化保留正文全部字形和线条')
     console.log('Portable snapshot:', version, popup)
+    await image.evaluate(async (img, svg) => {
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+      await img.decode()
+    }, vector)
+    const host = await image.evaluate(displayPaint)
+    console.log('Portable export:', version, host)
+    assert.equal(host.naturalWidth, full.naturalWidth)
+    assert.ok(Math.abs(full.ink - host.ink) < 10 && host.orange === full.orange)
     await page.evaluate(value => draw(value), documentSource)
     await page.getByText('Full documents require system LaTeX.', { exact: true }).waitFor({ timeout: 1500 })
     assert.equal(await page.locator('pre').textContent(), documentSource)

@@ -18,6 +18,12 @@ export function systemJob(document: TikzInput, inputs: readonly ExecutionInput[]
   }
 }
 
+// 缓存和批量导出均以本次获准的快照为准，避免核验之后按路径再读出新内容。
+export function snapshotInputs(inputs: readonly ExecutionInput[], contents: ReadonlyMap<string, Uint8Array>) {
+  return inputs.map(item => 'reference' in item
+    ? { name: item.name, bytes: contents.get(item.reference)! } : item)
+}
+
 // 每次挂载持有原始来源和取消信号。手势不能跨 await；运行结果与实际写入的文档
 // 一起交给调用方，以便将 main.tex 的诊断定位回围栏、导言区或自动插入的行。
 export function systemRunner(
@@ -66,7 +72,7 @@ export function systemRunner(
       job = undefined
     }
     if (!job) {
-      const prepared = await prepareFiles(files, snapshots, references, source, signal, tracking)
+      const prepared = await prepareFiles(files, snapshots, path => references.read(source, path), signal, tracking)
       if (!('inputs' in prepared)) return { ...prepared, diagnostics: [] }
       if (signal.aborted) return { status: 'expired', diagnostics: [] }
       job = systemJob(document, prepared.inputs)
@@ -88,9 +94,7 @@ export function systemRunner(
       if (signal.aborted) return { status: 'expired', diagnostics: [] }
       if (entry?.svg) return { status: 'ok', cached: entry.svg }
     }
-    // 用作缓存键的必须是实际交给工具链的同一份字节；避免核验之后按路径再读出新内容。
-    const inputs = job.inputs.map(item => 'reference' in item
-      ? { name: item.name, bytes: contents.get(item.reference)! } : item)
+    const inputs = snapshotInputs(job.inputs, contents)
     const result = await execution.run(source, { ...job, inputs }, { signal, event })
     if (signal.aborted || result.status !== 'ok' || !result.engineKey) return result
     // 本轮主动确认了持久执行权时，真实的程序身份直到成功执行后才可得。

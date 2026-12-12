@@ -51,12 +51,12 @@ function picture(svg: string, palette: Palette, fonts?: Engine['fonts'], target:
   const root = doc.documentElement
   if (root.localName !== 'svg' || (!fonts && root.textContent?.trim())) throw Error()
   const used = new Set<string>()
-  for (const element of doc.querySelectorAll('*')) {
+  for (const element of Array.from(doc.getElementsByTagName('*'))) {
     const name = element.localName
     const linked = !fonts && (name === 'use' || name === 'image')
     if (element.namespaceURI !== namespace || element.prefix || (!elements.has(name) && !linked)) throw Error()
     let href = false
-    for (const attr of element.attributes) {
+    for (const attr of Array.from(element.attributes)) {
       if (attr.name === 'xmlns' && attr.value === namespace) continue
       if (attr.name === 'xmlns:xlink' && attr.value === 'http://www.w3.org/1999/xlink') continue
       if (linked && (attr.name === 'xlink:href' || attr.name === 'href')) {
@@ -78,7 +78,7 @@ function picture(svg: string, palette: Palette, fonts?: Engine['fonts'], target:
     const style = doc.createElementNS(namespace, 'style')
     style.textContent = Array.from(used, name =>
       '@font-face{font-family:' + name + ';src:url(data:font/woff2;base64,' + fonts[name] + ') format("woff2")}').join('')
-    root.prepend(style)
+    root.insertBefore(style, root.firstChild)
   }
   const box = root.getAttribute('viewBox')?.trim().split(/[\s,]+/).map(Number)
   if (!box || box.length !== 4 || !box.every(Number.isFinite) || box.slice(2).some(n => n <= 0 || n > 16384)) throw Error()
@@ -97,7 +97,7 @@ function picture(svg: string, palette: Palette, fonts?: Engine['fonts'], target:
   backdrop.setAttribute('width', String(width / scale))
   backdrop.setAttribute('height', String(height / scale))
   backdrop.setAttribute('fill', palette === 'dark' ? '#1f1f1f' : 'white')
-  root.prepend(backdrop)
+  root.insertBefore(backdrop, root.firstChild)
   root.setAttribute('viewBox', [left, top, width / scale, height / scale].join(' '))
   root.setAttribute('width', String(width))
   root.setAttribute('height', String(height))

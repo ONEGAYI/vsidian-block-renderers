@@ -4,15 +4,13 @@ import { messages } from './messages'
 import { compile } from './portable'
 import { lookup } from './renderCache'
 import { portableImage } from './svg'
-import { prepareTikz, type TikzInput } from './tikzInput.mjs'
+import { prepareTikz, sourceLimit, type TikzInput } from './tikzInput.mjs'
 import { systemFailure, TexFailure } from './tikzDiagnostics'
 import { systemOutput, systemRunner, type GetCache } from './system'
 import { programs, type Snapshot } from './renderers'
 import type { Engine } from './runtime'
 import { resolveAppearance, withTikzAppearance, type Palette } from './appearance.mjs'
 import { applyWidth, showDiagram } from './diagram'
-
-const sourceLimit = 65536
 
 export function createTikz(sdk: EditorSdk) {
   type Key = keyof typeof messages

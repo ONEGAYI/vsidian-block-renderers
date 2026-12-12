@@ -94,6 +94,26 @@ test('三类图跟随编辑器，指定皮肤和显式颜色优先；弹窗取�
   assert.equal(await img.count(), 0)
 })
 
+test('时序图中引用的字形保留笔画：时钟中间不被填实，低高低三个平台连续', async t => {
+  const { page, block, mount } = await openWave(t)
+  await mount("{head:{text:'TRIGGER'},signal:[{name:'clk',wave:'P.....'},{name:'en',wave:'0.1.0.'}]}")
+  for (const dark of [false, true]) {
+    await page.evaluate(value => theme(value), dark)
+    const rows = await block.locator('img').evaluate(async img => {
+      await img.decode()
+      const canvas = Object.assign(document.createElement('canvas'), { width: img.naturalWidth, height: img.naturalHeight })
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(img, 0, 0)
+      const background = ctx.getImageData(0, 0, 1, 1).data[0]
+      return [51, 58, 71, 81, 101].map(y => {
+        const row = ctx.getImageData(90, y, 200, 1).data
+        return row.filter((v, i) => i % 4 === 0 && Math.abs(background - v) > 128).length
+      })
+    })
+    assert.ok(rows[0] > 50 && rows[1] < 40 && rows.slice(2).every(v => v > 50), JSON.stringify(rows))
+  }
+})
+
 test('提供给弹窗的 SVG 限于静态绘制，拒绝外部资源与笔记注入的样式表', async t => {
   const { page } = await openWave(t)
   assert.deepEqual(await page.evaluate(() => renderer.exportFormats), ['svg'])
