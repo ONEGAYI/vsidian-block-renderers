@@ -4,6 +4,8 @@ import renderAny from 'wavedrom/render-any'
 import skin from 'wavedrom/skins/default.js'
 import stringify from 'onml/stringify.js'
 import { showFailure } from './diagnostics'
+import { lookup, type CacheEntry } from './renderCache'
+import { devDependencies } from '../package.json'
 
 type Data = Record<string, unknown>
 
@@ -121,6 +123,11 @@ function describeError(error: unknown, zh: boolean) {
 }
 
 export function waveDrom(sdk: EditorSdk): Renderer {
+  const pending = new Map<HTMLElement, AbortController>()
+  sdk.onDispose(() => {
+    for (const job of pending.values()) job.abort()
+    pending.clear()
+  })
   return {
     rendererId: 'wavedrom',
     label: 'WaveDrom',
@@ -131,7 +138,12 @@ export function waveDrom(sdk: EditorSdk): Renderer {
     usesSource: true, exportFormats: [],
 
     mount: function mount(container, code, ctx) {
+      pending.get(container)?.abort()
+      const controller = new AbortController()
+      const { signal } = controller
+      pending.set(container, controller)
       const showError = (error?: unknown) => {
+        if (signal.aborted) return
         const zh = sdk.locale?.get().startsWith('zh') ?? false
         // JSON5 2.2.3 的 SyntaxError 附带行号。图形参数错误没有位置信息。
         const line = error instanceof SyntaxError && 'lineNumber' in error ? error.lineNumber : undefined
@@ -142,25 +154,43 @@ export function waveDrom(sdk: EditorSdk): Renderer {
             ? { kind: 'block', line } : undefined,
         }, () => mount(container, code, ctx))
       }
-      try {
-        const svg = renderWaveDrom(code)
-        // 每图独立的 SVG 图片文档：皮肤的 text 规则、重复 ID 和笔记中的富文本不进入页面 DOM。
-        const image = document.createElement('img')
-        image.alt = 'WaveDrom'
-        image.onerror = () => { if (container.contains(image)) showError() }
-        image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
-        image.style.cssText = 'display:block;margin-inline:auto;max-width:none'
-        const viewport = document.createElement('div')
-        // 只让画布内部滚动，避免超宽图片把居中的宿主挂载区也撑到同样宽。
-        viewport.style.cssText = 'contain:inline-size;overflow-x:auto'
-        viewport.append(image)
-        container.replaceChildren(viewport)
-      } catch (error) {
-        showError(error)
+      const paint = (entry?: CacheEntry) => {
+        if (signal.aborted) return
+        try {
+          const svg = entry?.svg ?? renderWaveDrom(code)
+          // 每图独立的 SVG 图片文档：皮肤的 text 规则、重复 ID 和笔记中的富文本不进入页面 DOM。
+          const image = document.createElement('img')
+          image.alt = 'WaveDrom'
+          image.onerror = () => { if (container.contains(image)) showError() }
+          image.onload = () => entry?.save(svg)
+          image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+          image.style.cssText = 'display:block;margin-inline:auto;max-width:none'
+          const viewport = document.createElement('div')
+          // 只让画布内部滚动，避免超宽图片把居中的宿主挂载区也撑到同样宽。
+          viewport.style.cssText = 'contain:inline-size;overflow-x:auto'
+          viewport.append(image)
+          container.replaceChildren(viewport)
+        } catch (error) {
+          showError(error)
+        }
       }
+      const refs = sdk.renderers?.references
+      if (!ctx.source || !refs?.cachePartition || code.length > 128 * 1024) return paint()
+      container.replaceChildren()
+      const sub = refs.onDidInvalidate(ctx.source, () => {
+        if (signal.aborted) return
+        controller.abort()
+        container.replaceChildren()
+      })
+      signal.addEventListener('abort', () => sub.dispose(), { once: true })
+      void lookup(sdk, ctx.source, signal, {
+        engine: 'wavedrom', engineVersion: devDependencies.wavedrom, code, palette: 'light',
+      }).then(paint)
     },
 
     release(container) {
+      pending.get(container)?.abort()
+      pending.delete(container)
       container.replaceChildren()
     },
   }

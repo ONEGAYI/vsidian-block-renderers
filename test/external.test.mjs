@@ -19,6 +19,10 @@ async function fixture(t) {
     const label = src => src === a ? 'A' : src === b ? 'B' : 'wrong'
     const gesture = e => e ? e.isTrusted && e.target.isConnected : undefined
     window.queries = []
+    window.filesRead = []
+    window.watching = new Map()
+    window.change = (reference, kind = 'changed', visible = true) =>
+      watching.get(reference)?.({ kind, visible })
     window.reads = []
     window.runs = []
     window.permissions = {}
@@ -42,6 +46,7 @@ async function fixture(t) {
             return { status: permissions[reference] ?? 'allowed' }
           },
           async read(src, reference) {
+            filesRead.push(reference)
             const check = await this.query(src, reference)
             return check.status === 'allowed'
               ? { status: 'allowed', bytes: new TextEncoder().encode(fragments[reference] ?? '') } : check
@@ -54,6 +59,11 @@ async function fixture(t) {
           onDidInvalidate(src, fn) {
             window.invalidate = fn
             return { dispose() { window.invalidate = null } }
+          },
+          watch(src, ref, fn) {
+            if (!filesRead.includes(ref) || watching.has(ref)) throw Error('watch before read or duplicate')
+            watching.set(ref, fn)
+            return { dispose() { watching.delete(ref) } }
           },
         },
         execution: { async run(src, job, { event, signal }) {
@@ -74,6 +84,7 @@ async function fixture(t) {
       language: 'tikz', mode, source: origin === 'A' ? a : origin === 'B' ? b : undefined,
       revealLine(line, event) { window.hit = [line, gesture(event)]; return true },
     })
+    window.release = () => renderer.release(block)
   }, SDK_BRIDGE_REGISTRY_GLOBAL)
   const block = page.locator('#block')
   return { page, block, image: block.locator('img[alt="TikZ"]'), source: block.locator('pre') }
@@ -113,6 +124,66 @@ test('只转交字面表格、片段和 PNG；保留行号与路径原文，去�
   assert.deepEqual(await page.evaluate(() => queries), job.inputs.slice(1).map(i => ['B', i.reference]))
   const expected = job.inputs.slice(1).reduce((s, { name, reference }) => s.replaceAll(reference, name), code)
   assert.equal(job.inputs[0].text.split('\n').slice(4).join('\n'), expected)
+})
+
+test('只监听来源实际读取的表格、转写子图和嵌套图片；删除与不可读区分，恢复重画', async t => {
+  const { page, block, image } = await fixture(t)
+  await page.evaluate(() => {
+    fragments['part.tex'] = '\\includegraphics{one.png}'
+    mount('\\input{part.tex}\\addplot table {a.csv};\\input{part.tex}', 'B')
+  })
+  await image.waitFor()
+  const watched = () => page.evaluate(() => [...watching.keys()].sort())
+  assert.deepEqual(await watched(), ['a.csv', 'one.png', 'part.tex'])
+  await page.evaluate(() => change('one.png', 'deleted'))
+  assert.equal(await image.count(), 0)
+  assert.match(await block.innerText(), /file not found[\s\S]*one\.png/)
+  await page.evaluate(() => change('one.png', 'inaccessible'))
+  assert.match(await block.innerText(), /Cannot read[\s\S]*one\.png/)
+  assert.equal(await page.evaluate(() => runs.length), 1)
+  await page.evaluate(() => change('one.png'))
+  await image.waitFor()
+  await page.evaluate(() => {
+    fragments['part.tex'] = '\\includegraphics{two.png}'
+    change('part.tex')
+  })
+  await image.waitFor()
+  assert.deepEqual(await watched(), ['a.csv', 'part.tex', 'two.png'])
+  assert.equal(await page.evaluate(() => runs.length), 3)
+  await page.evaluate(() => {
+    permissions['../pending.png'] = 'permission-required'
+    fragments['part.tex'] = '\\includegraphics{../pending.png}'
+    change('part.tex')
+  })
+  await block.getByRole('button', { name: 'Allow reading' }).waitFor()
+  assert.deepEqual(await watched(), ['a.csv', 'part.tex'], '新引用未获授权，也不能继续追踪已移除的旧文件')
+  await page.evaluate(() => { invalidate(); change('two.png') })
+  assert.deepEqual(await watched(), [])
+  assert.equal(await image.count(), 0)
+})
+
+test('屏外只作废，回到视口才重读；变化和编辑退场都取消编译、拒收迟到结果', async t => {
+  const { page, image } = await fixture(t)
+  await page.evaluate(() => mount('\\addplot table {a.csv};'))
+  await image.waitFor()
+  await page.evaluate(() => change('a.csv', 'changed', false))
+  assert.equal(await image.count(), 0)
+  assert.deepEqual(await page.evaluate(() => [runs.length, filesRead.length]), [1, 1])
+  await page.evaluate(() => { window.slow = true; change('a.csv') })
+  await page.waitForFunction(() => !!window.finish)
+  await page.evaluate(() => { change('a.csv', 'changed', false); finish() })
+  assert.ok(await page.evaluate(() => aborted))
+  assert.equal(await image.count(), 0)
+  await page.evaluate(() => { window.finish = window.aborted = undefined; change('a.csv') })
+  await page.waitForFunction(() => !!window.finish)
+  await page.evaluate(() => {
+    const late = watching.get('a.csv')
+    release()
+    late({ kind: 'changed', visible: true })
+    finish()
+  })
+  assert.deepEqual(await page.evaluate(() => [aborted, runs.length, filesRead.length, watching.size]), [true, 3, 3, 0])
+  assert.equal(await image.count(), 0)
 })
 
 test('外部子图中的位图仍相对 B；某个引用拒绝后，另一项的一次许可不跨轮复用', async t => {
@@ -255,7 +326,7 @@ test('过长或过多的依赖在请求前停止；执行前复核缺权时只�
   })
   const read = block.getByRole('button', { name: 'Allow reading' })
   await read.waitFor()
-  await page.evaluate(() => { window.fail = undefined })
+  await page.evaluate(() => { window.fail = undefined; permissions['../points.csv'] = 'permission-required' })
   await read.click()
   await image.waitFor()
   assert.deepEqual(await page.evaluate(() => reads), [['A', '../points.csv', true]])

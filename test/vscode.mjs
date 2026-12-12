@@ -9,7 +9,13 @@ export async function webviewWith(page, text) {
   const deadline = Date.now() + 15000
   while (Date.now() < deadline) {
     for (const frame of page.frames()) {
-      if (frame.url().startsWith('vscode-webview:') && await frame.getByText(text, { exact: true }).first().isVisible()) return frame
+      if (!frame.url().startsWith('vscode-webview:')) continue
+      try {
+        if (await frame.getByText(text, { exact: true }).first().isVisible()) return frame
+      } catch (error) {
+        // 重载窗口时，旧 Webview 可能恰在枚举与查询之间退场。
+        if (!frame.isDetached()) throw error
+      }
     }
     await delay(100)
   }

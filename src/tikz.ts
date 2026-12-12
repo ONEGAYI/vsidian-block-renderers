@@ -2,6 +2,7 @@ import type { EditorSdk, MountContext, Renderer } from 'vsidian-addon-sdk'
 import { showFailure } from './diagnostics'
 import { messages } from './messages'
 import { compile } from './portable'
+import { lookup } from './renderCache'
 import { portableImage } from './svg'
 import { prepareTikz, type TikzInput } from './tikzInput.mjs'
 import { systemFailure, TexFailure } from './tikzDiagnostics'
@@ -64,7 +65,7 @@ export function createTikz(sdk: EditorSdk) {
     const image = document.createElement('img')
     image.alt = 'TikZ'
     image.style.cssText = 'display:block;background:white;max-width:100%;height:auto;margin-inline:auto'
-    image.onerror = () => failed(container, job)
+    image.onerror = () => { if (container.contains(image)) failed(container, job) }
     image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
     container.replaceChildren(image)
   }
@@ -82,9 +83,15 @@ export function createTikz(sdk: EditorSdk) {
         fallback(container, code, 'inaccessible', 'runtime')
         return
       }
-      const raw = await compile(bundle, input, signal)
+      const entry = await lookup(sdk, job.ctx.source, signal, {
+        code, input: input.source, engine: 'portable', engineVersion: version, palette: 'original',
+      })
       if (signal.aborted) return
-      show(container, job, portableImage(raw, bundle.fonts))
+      const raw = entry?.svg ?? await compile(bundle, input, signal)
+      if (signal.aborted) return
+      const svg = portableImage(raw, bundle.fonts)
+      entry?.save(raw)
+      show(container, job, svg)
     } catch (reason) {
       failed(container, job, reason, reason === 'timeout')
     }
@@ -99,11 +106,24 @@ export function createTikz(sdk: EditorSdk) {
     if (missing) return tools[missing] === 'checking' ? fallback(container, code, 'checking')
       : fallback(container, code, missing, 'tool')
     if (!source) return fallback(container, code, 'noSource')
+    const fileFailure = (key: Key, path: string) => {
+      fallback(container, code, key)
+      const file = container.ownerDocument.createElement('bdi')
+      file.style.cssText = 'margin-inline:8px;overflow-wrap:anywhere'
+      file.textContent = path
+      container.append(file)
+    }
     const execute = systemRunner(sdk.renderers, source, input, signal, () => {
       if (signal.aborted) return
       abort.abort()
       fallback(container, code, 'execution')
-    })
+    }, (path, { visible, kind }) => {
+      if (!visible) container.textContent = code
+      else if (kind === 'changed') void run()
+      else fileFailure(kind === 'deleted' ? 'readMissing' : 'readFailed', path)
+    }, (request, engineVersion, files) => lookup(sdk, source, request, {
+      code, input: input.source, engine: 'system', engineVersion, palette: 'original', files,
+    }))
     if (!execute) return fallback(container, code, 'updateHost')
     const run = async (event?: Event) => {
       if (signal.aborted) return
@@ -111,17 +131,13 @@ export function createTikz(sdk: EditorSdk) {
         // 先同步交出本次真实手势，再替换按钮；初次装载和设置变更只走静默请求。
         const pending = execute(event)
         container.textContent = text('compiling')
-        const { result, document } = await pending
-        if (signal.aborted) return
+        const { result, document, request } = await pending
+        if (request.aborted) return
         if ('reference' in result && result.reference && result.status !== 'no-source') {
           const retry = result.status === 'permission-required' || result.status === 'denied'
-          fallback(container, code, result.status === 'permission-required' ? 'readRequired' :
+          fileFailure(result.status === 'permission-required' ? 'readRequired' :
             result.status === 'denied' ? 'readDenied' : result.status === 'not-found' ? 'readMissing' :
-              result.status === 'too-large' ? 'readLarge' : 'readFailed')
-          const file = container.ownerDocument.createElement('bdi')
-          file.style.cssText = 'margin-inline:8px;overflow-wrap:anywhere'
-          file.textContent = result.reference
-          container.append(file)
+              result.status === 'too-large' ? 'readLarge' : 'readFailed', result.reference)
           if (retry) action(container, 'approveRead', run)
           return
         }
@@ -166,6 +182,15 @@ export function createTikz(sdk: EditorSdk) {
       return
     }
     container.textContent = text('compiling')
+    const refs = sdk.renderers?.references
+    if (ctx.source && refs?.cachePartition) {
+      const sub = refs.onDidInvalidate(ctx.source, () => {
+        if (job.abort.signal.aborted) return
+        job.abort.abort()
+        container.replaceChildren()
+      })
+      job.abort.signal.addEventListener('abort', () => sub.dispose(), { once: true })
+    }
     queue = queue.then(() => paint(container, job, version, input))
   }
 

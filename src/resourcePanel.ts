@@ -23,6 +23,44 @@ function failure(reason?: string): Key {
   }
 }
 
+function cacheControl(sdk: SettingsSdk, panel: HTMLDetailsElement, text: (key: Key) => string) {
+  const area = node('div', 'br-cache br-list')
+  const title = node('strong', '')
+  const stats = node('span', 'br-note')
+  stats.setAttribute('role', 'status')
+  const clear = node('button', 'br-button')
+  clear.type = 'button'
+  area.append(title, stats, clear)
+  let state: { ok: boolean; bytes: number; memoryBytes: number; diskHits: number } | undefined
+  let pending = false
+  function size(bytes: number) {
+    if (bytes < 1024) return bytes + ' B'
+    if (bytes < 1024 * 1024) return Math.ceil(bytes / 1024) + ' KiB'
+    return (bytes / (1024 * 1024)).toFixed(1) + ' MiB'
+  }
+  function render() {
+    title.textContent = text('cache')
+    clear.textContent = text('clearCache')
+    clear.disabled = pending || !!state?.ok && !state.bytes && !state.memoryBytes
+    stats.classList.toggle('br-error', !pending && !state?.ok)
+    stats.textContent = pending ? text('busy') : !state?.ok ? text('cacheFailed') :
+      text('cacheDisk') + ' ' + size(state.bytes) + ' · ' + text('cacheMemory') + ' ' + size(state.memoryBytes)
+        + (state.diskHits ? ' · ' + text('diskHits') + ': ' + state.diskHits : '')
+  }
+  async function refresh(action: 'info' | 'clear') {
+    if (pending) return
+    pending = true
+    render()
+    const response = await sdk.channel.request('renderers.cache', { action })
+    state = response.ok ? response.result as typeof state : undefined
+    pending = false
+    render()
+  }
+  panel.addEventListener('toggle', () => { if (panel.open) void refresh('info') })
+  clear.onclick = () => { void refresh('clear') }
+  return { area, render }
+}
+
 export async function resourcePanel(sdk: SettingsSdk, ui: Controls) {
   let active = true
   sdk.onDispose(() => { active = false })
@@ -86,7 +124,8 @@ export async function resourcePanel(sdk: SettingsSdk, ui: Controls) {
   folders.append(label(node('span', 'br-title'), 'directory'), button('open'), button('pick'), button('default'))
   transfers.append(button('check'), button('download'), button('import'), button('export'), button('exportAll'),
     label(cancel, 'cancel'))
-  area.append(sourceRow, form, folders, directory, transfers, status)
+  const cache = cacheControl(sdk, row.element, text)
+  area.append(sourceRow, form, folders, directory, transfers, status, cache.area)
 
   // 公共资源行保留版本选择、进度、下载、导入与移除确认。来源草稿不能
   // 使它误用旧地址；只有宿主保存成功的来源才可用于下载。
@@ -107,6 +146,7 @@ export async function resourcePanel(sdk: SettingsSdk, ui: Controls) {
     const pending = !source || source.mode !== select.value || source.mode === 'custom' && source.baseUrl !== url.value
     pack.disabled = !!pending || busy
     row.update(summary())
+    cache.render()
     directory.textContent = state?.directory ?? '—'
     for (const [el, key] of labels) el.textContent = text(key)
     form.hidden = select.value !== 'custom'
