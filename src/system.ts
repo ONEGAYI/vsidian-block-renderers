@@ -1,5 +1,6 @@
 import type { EditorSdk, ExecutionInput, ExecutionJob, ExecutionResult, Source } from 'vsidian-addon-sdk'
 import { systemImage } from './svg'
+import type { Palette } from './appearance.mjs'
 import { systemDocument, type TikzInput } from './tikzInput.mjs'
 
 // 只有主文件和经平台授权的输入进入作业。工具路径、参数和安装清单均由宿主掌握。
@@ -27,8 +28,8 @@ export function systemRunner(
   }
 }
 
-export function systemOutput(result: Extract<ExecutionResult, { status: 'ok' }>) {
+export function systemOutput(result: Extract<ExecutionResult, { status: 'ok' }>, palette: Palette) {
   const file = result.outputs.find(output => output.name === 'out.svg')
   if (!file) throw Error()
-  return systemImage(new TextDecoder('utf-8', { fatal: true }).decode(file.bytes))
+  return systemImage(new TextDecoder('utf-8', { fatal: true }).decode(file.bytes), palette)
 }

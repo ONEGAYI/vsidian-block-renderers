@@ -7,6 +7,11 @@ declare module 'wavedrom/skins/default.js' {
   export default skin
 }
 
+declare module 'wavedrom/skins/dark.js' {
+  const skin: object
+  export default skin
+}
+
 declare module 'onml/stringify.js' {
   export default function stringify(tree: unknown[]): string
 }

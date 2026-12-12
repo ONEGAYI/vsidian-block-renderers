@@ -8,6 +8,7 @@ function samples(name) {
 const [circle, rectangle, formula, full] = samples('basic')
 const [signal, lab] = samples('chinese')
 export const documentSource = full
+export const appearance = samples('appearance')[0]
 export const specialist = ['circuitikz', 'pgfplots'].map(name => ({ name, source: samples(name)[0] }))
 export const drawings = [
   { name: 'circle', source: circle, paths: 1 },

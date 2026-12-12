@@ -1,8 +1,12 @@
-import type { EditorSdk, Renderer } from 'vsidian-addon-sdk'
+import type { EditorSdk, MountContext, Renderer } from 'vsidian-addon-sdk'
 import parse from 'json5/lib/parse.js'
 import renderAny from 'wavedrom/render-any'
 import skin from 'wavedrom/skins/default.js'
+import dark from 'wavedrom/skins/dark.js'
 import stringify from 'onml/stringify.js'
+import { resolveAppearance, type Palette } from './appearance.mjs'
+import { applyWidth, showDiagram } from './diagram'
+import { types, type Snapshot, type Width } from './renderers'
 
 type Data = Record<string, unknown>
 
@@ -78,7 +82,33 @@ function checkLogic(tree: unknown, root = true) {
   }
 }
 
-function renderWaveDrom(code: string): string {
+// 3.11.1 允许数据带富文本节点。弹窗不是隔离图片文档：只接收静态元素和片段引用，
+// 样式表仅允许引擎直接生成的根模板，并限定作用域，避免 text 规则影响相邻图表。
+const elements = new Set('defs g path line rect polygon polyline circle ellipse marker use text tspan title'.split(' '))
+function checkGraphic(node: unknown[], template: boolean) {
+  if (template && node[0] === 'style') {
+    const css = node.at(-1)
+    if (typeof css !== 'string') throw new TypeError('skin')
+    node[node.length - 1] = css.replace(/(^|})([^{}]+){/g, '$1svg.WaveDrom $2{')
+    return
+  }
+  if (!elements.has(String(node[0]))) throw new TypeError('element')
+  if (isRecord(node[1])) {
+    for (const [key, value] of Object.entries(node[1])) {
+      if (/^xmlns|^on|^xml:base/i.test(key)) throw new TypeError('attribute')
+      if (/href$/i.test(key) && (node[0] !== 'use' || !/^#[\w.-]+$/.test(String(value)))) {
+        throw new TypeError('reference')
+      }
+      const text = Array.isArray(value) ? value.join(' ') : String(value)
+      if (key !== 'field' && /[\\&{}]|url\s*\(|\/\*/i.test(text.replace(/url\(#[\w.-]+\)/g, ''))) {
+        throw new TypeError('attribute')
+      }
+    }
+  }
+  for (const child of node) if (Array.isArray(child)) checkGraphic(child, false)
+}
+
+export function renderWaveDrom(code: string, appearance: Palette): string {
   if (code.length > 128 * 1024) throw new RangeError('source')
   // 直接解析数据，不走 WaveDrom 的 evaSource 或 JSON5 浏览器包的动态代码回退。
   const source = parse<unknown>(code)
@@ -93,16 +123,19 @@ function renderWaveDrom(code: string): string {
   else if (kind === 'reg') checkRegister(data, config)
   else for (const tree of data) checkLogic(tree)
 
-  const svg = renderAny(0, source, skin)
+  const chosen = config.skin === 'dark' || config.skin === 'default'
+    ? config.skin : appearance === 'dark' ? 'dark' : 'default'
+  const svg = renderAny(0, { ...source, config: { ...config, skin: chosen } }, chosen === 'dark' ? dark : skin)
   if (svg[0] !== 'svg' || !isRecord(svg[1])) throw new TypeError('svg')
   const { width, height } = svg[1]
   if (typeof width !== 'number' || typeof height !== 'number' || !(width > 0 && height > 0)) {
     throw new TypeError('dimensions')
   }
   if (width * height > 32 * 1024 * 1024) throw new RangeError('image')
+  for (const node of svg.slice(2)) if (Array.isArray(node)) checkGraphic(node, true)
   // 时序图自带底色；寄存器和电路图默认透明，需补上与引擎笔画匹配的底色。
   if (kind !== 'signal') {
-    svg.splice(2, 0, ['rect', { width, height, fill: config.skin === 'dark' ? '#1f1f1f' : 'white' }])
+    svg.splice(2, 0, ['rect', { width, height, fill: chosen === 'dark' ? '#1f1f1f' : 'white' }])
   }
   return stringify(svg)
 }
@@ -119,18 +152,24 @@ function describeError(error: unknown, zh: boolean) {
     : 'WaveDrom: Use one of signal, reg or assign and check the diagram settings.'
 }
 
-export function waveDrom(sdk: EditorSdk): Renderer {
-  return {
+export function waveDrom(sdk: EditorSdk) {
+  let palette: Palette = 'light'
+  let width: Width = types.wavedrom.width
+  const mounted = new Map<HTMLElement, { code: string; ctx: MountContext; image: HTMLImageElement }>()
+  sdk.onDispose(() => mounted.clear())
+  const renderer: Renderer = {
     rendererId: 'wavedrom',
     label: 'WaveDrom',
     languages: ['wavedrom'],
     aliases: ['wavejson'],
     caseInsensitive: true,
     modes: ['live', 'reading'],
-    exportFormats: [],
+    exportFormats: ['svg'],
+    async exportSvg(code) { return renderWaveDrom(code, palette) },
 
-    mount(container, code) {
+    mount(container, code, ctx) {
       const showError = (error?: unknown) => {
+        mounted.delete(container)
         const message = document.createElement('strong')
         message.textContent = describeError(error, sdk.locale?.get().startsWith('zh') ?? false)
         const source = document.createElement('pre')
@@ -139,25 +178,32 @@ export function waveDrom(sdk: EditorSdk): Renderer {
         container.replaceChildren(message, source)
       }
       try {
-        const svg = renderWaveDrom(code)
-        // 每图独立的 SVG 图片文档：皮肤的 text 规则、重复 ID 和笔记中的富文本不进入页面 DOM。
-        const image = document.createElement('img')
-        image.alt = 'WaveDrom'
-        image.onerror = () => { if (container.contains(image)) showError() }
-        image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
-        image.style.cssText = 'display:block;margin-inline:auto;max-width:none'
-        const viewport = document.createElement('div')
-        // 只让画布内部滚动，避免超宽图片把居中的宿主挂载区也撑到同样宽。
-        viewport.style.cssText = 'contain:inline-size;overflow-x:auto'
-        viewport.append(image)
-        container.replaceChildren(viewport)
+        const svg = renderWaveDrom(code, palette)
+        const image = showDiagram(container, 'WaveDrom', svg, width, showError)
+        mounted.set(container, { code, ctx, image })
       } catch (error) {
         showError(error)
       }
     },
 
     release(container) {
+      mounted.delete(container)
       container.replaceChildren()
+    },
+  }
+  return {
+    renderer,
+    update({ effective: { wavedrom } }: Snapshot) {
+      const next = resolveAppearance(wavedrom.appearance, sdk.themeEnvironment?.get().dark ? 'dark' : 'light')
+      const repaint = next !== palette
+      if (!repaint && width === wavedrom.width) return
+      palette = next
+      width = wavedrom.width
+      if (!wavedrom.enabled) return
+      mounted.forEach(({ code, ctx, image }, container) => {
+        if (repaint) renderer.mount(container, code, ctx)
+        else applyWidth(image, width)
+      })
     },
   }
 }

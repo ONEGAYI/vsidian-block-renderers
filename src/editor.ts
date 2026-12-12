@@ -1,6 +1,6 @@
 import { defineAddonPage, type RendererHandle } from 'vsidian-addon-sdk'
 import { name, publisher } from '../package.json'
-import { resolveAliases, type Type } from './renderers'
+import { resolveAliases, type Snapshot, type Type } from './renderers'
 import { watch } from './watch'
 import { waveDrom } from './wavedrom'
 import { createTikz } from './tikz'
@@ -13,12 +13,19 @@ defineAddonPage(publisher + '.' + name, sdk => {
     for (const { handle } of handles.values()) handle.dispose()
     handles.clear()
   })
-  const tikz = createTikz(sdk)
-  const providers = { wavedrom: waveDrom, tikz: () => tikz.renderer }
+  const providers = { wavedrom: waveDrom(sdk), tikz: createTikz(sdk) }
+  let latest: Snapshot | undefined
+  function update(snapshot: Snapshot) {
+    providers.wavedrom.update(snapshot)
+    providers.tikz.update(snapshot)
+  }
+  const stop = sdk.themeEnvironment?.onChange(() => { if (latest) update(latest) })
+  if (stop) sdk.onDispose(stop)
   return watch(sdk, snapshot => {
     const { effective, runtime } = snapshot
-    tikz.update(snapshot)
-    for (const [key, create] of Object.entries(providers)) {
+    latest = snapshot
+    update(snapshot)
+    for (const [key, { renderer }] of Object.entries(providers)) {
       const id = key as Type
       const current = handles.get(id)
       if (!effective[id].enabled || (id === 'tikz' && !runtime && effective.tikz.engine !== 'system')) {
@@ -36,7 +43,7 @@ defineAddonPage(publisher + '.' + name, sdk => {
         }
         current.handle.dispose()
       }
-      const handle = registry.register({ ...create(sdk), aliases, caseInsensitive: true })
+      const handle = registry.register({ ...renderer, aliases, caseInsensitive: true })
       handles.set(id, { handle, aliases })
     }
   })

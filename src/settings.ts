@@ -1,7 +1,7 @@
 import { defineAddonPage, type Expandable, type SettingsSdk } from 'vsidian-addon-sdk'
 import { name, publisher } from '../package.json'
 import { messages } from './messages'
-import { aliasProblem, ids, resolveAliases, types, type Scope, type Snapshot, type Type } from './renderers'
+import { aliasProblem, displayOptions, ids, resolveAliases, types, type Scope, type Snapshot, type Type } from './renderers'
 import { watch } from './watch'
 import { resourcePanel } from './resourcePanel'
 import { engineControl, engineStatus } from './engines'
@@ -72,6 +72,33 @@ defineAddonPage<SettingsSdk>(publisher + '.' + name, async sdk => {
       const control = engineControl(ui!, t, files?.pack, save, targets)
       row.content.append(control.element)
       refresh.push(() => control.update(scope, prefs().tikz, state))
+    }
+
+    const display = node('div', 'br-display')
+    row.content.append(display)
+    for (const field of ['appearance', 'width'] as const) {
+      const key = id + '.' + field
+      const area = node('label', 'br-choice')
+      const caption = node('span', 'br-title')
+      const select = node('select', 'br-input')
+      area.append(caption, select)
+      display.append(area)
+      targets.set(key, select)
+      select.onchange = async () => {
+        select.disabled = true
+        await save(key, select.value || undefined)
+        select.disabled = false
+      }
+      refresh.push(() => {
+        const workspace = scope === 'workspace'
+        const overridden = state.overrides.includes(key)
+        caption.textContent = t(field) + (!workspace && overridden ? ' · ' + t('overridden') : '')
+        select.setAttribute('aria-label', label + ' · ' + t(field))
+        const choices = displayOptions[field].map(value => new Option(t(value), value))
+        if (workspace) choices.unshift(new Option(t('inherit') + ' · ' + t(state.user[id][field]), ''))
+        select.replaceChildren(...choices)
+        select.value = workspace && !overridden ? '' : prefs()[id][field]
+      })
     }
 
     const tags = node('div', 'br-tags')

@@ -6,12 +6,16 @@ import { prepareTikz, type TikzInput } from './tikzInput.mjs'
 import { systemOutput, systemRunner } from './system'
 import { programs, type Snapshot } from './renderers'
 import type { Engine } from './runtime'
+import { resolveAppearance, withTikzAppearance, type Palette } from './appearance.mjs'
+import { applyWidth, showDiagram } from './diagram'
 
 export function createTikz(sdk: EditorSdk) {
   type Key = keyof typeof messages
-  type Job = { code: string; ctx: MountContext; abort: AbortController }
+  type Job = { code: string; ctx: MountContext; abort: AbortController; image?: HTMLImageElement }
   const text = (key: Key) => messages[key][sdk.locale?.get().startsWith('zh') ? 'zh-cn' : 'en']
   const mounted = new Map<HTMLElement, Job>()
+  const snapshots = new Set<AbortController>()
+  let palette: Palette = 'original'
   let state: Snapshot
   let engine: Promise<Engine | null> | undefined
   let queue = Promise.resolve()
@@ -42,31 +46,44 @@ export function createTikz(sdk: EditorSdk) {
     })
   }
 
-  function show(container: HTMLElement, { code, abort }: Job, svg: string) {
-    const image = document.createElement('img')
-    image.alt = 'TikZ'
-    image.style.cssText = 'display:block;background:white;max-width:100%;height:auto;margin-inline:auto'
-    image.onerror = () => { if (!abort.signal.aborted) fallback(container, code, 'failed') }
-    image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
-    container.replaceChildren(image)
+  function show(container: HTMLElement, job: Job, svg: string) {
+    job.image = showDiagram(container, 'TikZ', svg, state.effective.tikz.width, () => {
+      if (!job.abort.signal.aborted) fallback(container, job.code, 'failed')
+    })
   }
 
-  async function paint(container: HTMLElement, job: Job, version: string, input: TikzInput) {
-    const { code, abort: { signal } } = job
-    if (signal.aborted) return
-    try {
+  function prepare(code: string) {
+    const prefs = state.effective.tikz
+    const preamble = prefs.engine === 'system' ? prefs.systemPreamble : prefs.portablePreamble
+    return withTikzAppearance(prepareTikz(code, preamble), palette)
+  }
+
+  // 正文与单图取图串行使用同一条 Worker 队列，单次失败不阻塞后续绘制。
+  function portableSvg(version: string, input: TikzInput, signal: AbortSignal, target: 'image' | 'inline') {
+    const task = queue.then(async () => {
+      if (signal.aborted) return
       engine ??= sdk.channel.request('tikz.runtime', version, { timeoutMs: 25000 })
         .then(response => response.ok ? response.result as Engine | null : null)
       const bundle = await engine
       if (signal.aborted) return
       if (!bundle) {
         engine = undefined
-        fallback(container, code, 'inaccessible', 'runtime')
         return
       }
       const raw = await compile(bundle, input, signal)
+      if (!signal.aborted) return portableImage(raw, bundle.fonts, palette, target)
+    })
+    queue = task.then(() => {}, () => {})
+    return task
+  }
+
+  async function paint(container: HTMLElement, job: Job, version: string, input: TikzInput) {
+    const { code, abort: { signal } } = job
+    try {
+      const svg = await portableSvg(version, input, signal, 'image')
       if (signal.aborted) return
-      show(container, job, portableImage(raw, bundle.fonts))
+      if (!svg) return fallback(container, code, 'inaccessible', 'runtime')
+      show(container, job, svg)
     } catch (reason) {
       if (!signal.aborted) fallback(container, code, reason === 'timeout' ? 'timeout' : 'failed')
     }
@@ -96,7 +113,7 @@ export function createTikz(sdk: EditorSdk) {
         const { result } = await pending
         if (signal.aborted) return
         switch (result.status) {
-          case 'ok': return show(container, job, systemOutput(result))
+          case 'ok': return show(container, job, systemOutput(result, palette))
           case 'permission-required':
           case 'denied':
           case 'cancelled':
@@ -123,8 +140,8 @@ export function createTikz(sdk: EditorSdk) {
     mounted.set(container, job)
     if (code.length > 65536) return fallback(container, code, 'failed')
     const { runtime, effective: { tikz } } = state
-    if (tikz.engine === 'system') return system(container, job, prepareTikz(code, tikz.systemPreamble))
-    const input = prepareTikz(code, tikz.portablePreamble)
+    const input = prepare(code)
+    if (tikz.engine === 'system') return system(container, job, input)
     if (input.kind === 'document') return fallback(container, code, 'document', 'system')
     const version = runtime?.version
     if (runtime?.status !== 'ready' || !version) {
@@ -133,7 +150,34 @@ export function createTikz(sdk: EditorSdk) {
       return
     }
     container.textContent = text('compiling')
-    queue = queue.then(() => paint(container, job, version, input))
+    void paint(container, job, version, input)
+  }
+
+  // 每次弹窗和刷新只用本次取图的来源。静默预检缺权时不弹窗，也不复用挂载授权。
+  async function exportSvg(code: string, _language: string, ctx?: MountContext) {
+    const { runtime, effective: { tikz }, tools } = state
+    if (!tikz.enabled || code.length > 65536) throw Error(text('failed'))
+    const input = prepare(code)
+    const abort = new AbortController()
+    snapshots.add(abort)
+    try {
+      if (tikz.engine === 'system') {
+        if (!ctx?.source || programs.some(name => tools?.[name] !== 'available')) throw Error(text('execution'))
+        const execute = systemRunner(sdk.renderers, ctx.source, input, abort.signal, () => abort.abort())
+        if (!execute) throw Error(text('updateHost'))
+        const { result } = await execute()
+        if (abort.signal.aborted || result.status !== 'ok') throw Error(text('failed'))
+        return systemOutput(result, palette)
+      }
+      if (input.kind === 'document') throw Error(text('document'))
+      if (runtime?.status !== 'ready' || !runtime.version) throw Error(text('missing'))
+      const svg = await portableSvg(runtime.version, input, abort.signal, 'inline')
+      if (abort.signal.aborted || !svg) throw Error(text('failed'))
+      return svg
+    } finally {
+      abort.abort()
+      snapshots.delete(abort)
+    }
   }
 
   function release(container: HTMLElement) {
@@ -142,13 +186,14 @@ export function createTikz(sdk: EditorSdk) {
     container.replaceChildren()
   }
   sdk.onDispose(() => {
+    snapshots.forEach(job => job.abort())
     mounted.forEach((_, container) => release(container))
     engine = undefined
   })
 
   const renderer: Renderer = {
     rendererId: 'tikz', label: 'TikZ', languages: ['tikz'], modes: ['live', 'reading'],
-    usesSource: true, exportFormats: [], mount, release,
+    usesSource: true, exportFormats: ['svg'], exportSvg, mount, release,
   }
 
   return {
@@ -158,15 +203,21 @@ export function createTikz(sdk: EditorSdk) {
       state = next
       const current = next.effective.tikz
       const before = previous?.effective.tikz
+      const appearance = resolveAppearance(current.appearance, sdk.themeEnvironment?.get().dark ? 'dark' : 'light')
       const changed = previous?.runtime?.version !== next.runtime?.version ||
         previous?.runtime?.status !== next.runtime?.status
       if (changed || !current.enabled || current.engine === 'system') engine = undefined
-      if (before?.enabled === current.enabled && before.engine === current.engine) {
+      if (before?.enabled === current.enabled && before.engine === current.engine && appearance === palette) {
+        if (before.width !== current.width) {
+          mounted.forEach(({ image }) => { if (image) applyWidth(image, current.width) })
+        }
         if (current.engine === 'system') {
           if (before.systemPreamble === current.systemPreamble && previous.toolsRevision === next.toolsRevision &&
             programs.every(name => previous.tools?.[name] === next.tools?.[name])) return
         } else if (!changed && before.portablePreamble === current.portablePreamble) return
       }
+      palette = appearance
+      snapshots.forEach(job => job.abort())
       // 只重画仍由平台挂载的围栏。已释放、编辑中及屏外实例等待下次 mount。
       mounted.forEach(({ code, ctx }, container) => current.enabled ? mount(container, code, ctx) : release(container))
     },

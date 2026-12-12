@@ -2,9 +2,9 @@ import type { Runtime } from './runtime'
 
 // 同一组身份同时用于设置、搜索定位和提供者登记。
 export const types = {
-  tikz: { name: 'TikZ', alias: 'tikzjax' },
-  wavedrom: { name: 'WaveDrom', alias: 'wavejson' },
-}
+  tikz: { name: 'TikZ', alias: 'tikzjax', appearance: 'original', width: 'fit' },
+  wavedrom: { name: 'WaveDrom', alias: 'wavejson', appearance: 'editor', width: 'scroll' },
+} as const
 export type Type = keyof typeof types
 export const ids = Object.keys(types) as Type[]
 export type Scope = 'user' | 'workspace'
@@ -17,7 +17,15 @@ export type ToolStates = Record<Program, ToolStatus | 'checking'>
 export const preambles = ['portablePreamble', 'systemPreamble'] as const
 export type Preamble = typeof preambles[number]
 export const maxPreamble = 16384
-export type Preferences = Record<Type, { enabled: boolean; aliases: readonly string[] }> & {
+export const displayOptions = {
+  appearance: ['editor', 'light', 'dark', 'original'],
+  width: ['fit', 'scroll'],
+} as const
+export type Appearance = typeof displayOptions.appearance[number]
+export type Width = typeof displayOptions.width[number]
+export type Preferences = Record<Type, {
+  enabled: boolean; aliases: readonly string[]; appearance: Appearance; width: Width
+}> & {
   tikz: Record<Preamble, string> & { engine: EngineChoice }
 }
 export interface Snapshot {
