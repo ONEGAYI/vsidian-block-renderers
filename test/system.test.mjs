@@ -18,7 +18,8 @@ async function fixture(t) {
   page.setDefaultTimeout(2500)
   await page.evaluate(async ({ key, svg, code }) => {
     const [{ factory }] = window[key]
-    let deliver, renderer, revision = 0
+    let deliver, renderer, revision = 0, lang = 'en', changed
+    window.language = value => { lang = value; changed?.(value) }
     const source = { id: 'original' }, popup = { id: 'popup' }
     window.calls = []
     window.opened = []
@@ -33,6 +34,7 @@ async function fixture(t) {
       await new Promise(resolve => setTimeout(resolve))
     }
     const pending = factory({
+      locale: { get: () => lang, onChange(fn) { changed = fn; return () => { changed = undefined } } },
       channel: { request(topic) {
         if (topic !== 'renderers.watch') throw Error(topic)
         return new Promise(resolve => { deliver = resolve })
@@ -144,6 +146,28 @@ test('显式切换才请求系统执行，原来源与真实手势直达 V12；�
   assert.match(await block.innerText(), /Missing TikZ runtime/)
 })
 
+test('程序路径已存但缺运行依赖或执行时未就绪，提示检查安装而非重新选路径', async t => {
+  const { page, block, image } = await fixture(t)
+  await page.evaluate(() => send('system', 'missing', '', 'unavailable'))
+  assert.match(await block.innerText(), /Check the TeX Live 2025 installation/)
+  assert.equal(await page.evaluate(() => calls.length), 0)
+  await page.evaluate(() => language('zh-cn'))
+  assert.match(await block.innerText(), /检查 TeX Live 2025 安装/)
+  await page.evaluate(() => language('en'))
+  await block.getByRole('button', { name: 'Go to system LaTeX settings' }).click()
+  assert.equal(await page.evaluate(() => opened.at(-1)[0].key), 'tikz.engine')
+  await page.evaluate(() => {
+    window.allowed = true
+    window.result = { status: 'unconfigured', tool: 'xelatex', diagnostics: [] }
+    return send('system')
+  })
+  assert.match(await block.innerText(), /Check the TeX Live 2025 installation/)
+  assert.doesNotMatch(await block.innerText(), /Configure the XeLaTeX path/)
+  await assert.rejects(page.evaluate(text => take(text), documentSource), /Check the TeX Live/)
+  await page.evaluate(() => { window.result = undefined; mount() })
+  assert.ok((await image.evaluate(inspectWave)).ink > 100)
+})
+
 test('系统失败只定位 XeLaTeX 明确指向 main.tex 的正文，保留各步日志；重新渲染不传授权手势', async t => {
   const { page, block, image } = await fixture(t)
   await page.evaluate(() => { window.allowed = true; return send('system') })
@@ -164,6 +188,10 @@ test('系统失败只定位 XeLaTeX 明确指向 main.tex 的正文，保留各�
   await block.getByText('Render log', { exact: true }).click()
   assert.match(await block.innerText(), /XeTeX[\s\S]+l\.13 \\draww[\s\S]+<img .* stderr/)
   await page.waitForFunction(errorInView)
+  await page.evaluate(() => language('zh-cn'))
+  assert.match(await block.innerText(), /TikZ 绘制失败：Undefined control sequence\..*第 3 行[\s\S]*详细日志[\s\S]*XeTeX/)
+  assert.equal(await page.evaluate(() => calls.length), 2)
+  await page.evaluate(() => language('en'))
   assert.equal(await block.locator('img').count(), 0)
   await locate.click()
   assert.deepEqual(await page.evaluate(() => hit), [3, true, true])

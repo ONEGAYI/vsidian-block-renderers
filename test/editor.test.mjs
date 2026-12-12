@@ -19,7 +19,8 @@ async function openWave(t) {
   const info = await page.evaluate(async key => {
     const [{ addonId, factory }] = window[key]
     const providers = new Map()
-    let accept, revision = 0, dark = false, listener
+    let accept, revision = 0, dark = false, listener, language = 'zh-cn', changed
+    window.language = value => { language = value; changed?.(value) }
     window.theme = value => { dark = value; listener?.({ dark }) }
     window.change = async (appearance = 'editor', width = 'scroll') => {
       accept({ ok: true, result: { revision: revision++, runtime: { status: 'missing' }, effective: {
@@ -31,7 +32,7 @@ async function openWave(t) {
     const pending = factory({
       channel: { request: () => new Promise(resolve => { accept = resolve }) },
       themeEnvironment: { get: () => ({ dark }), onChange(fn) { listener = fn; return () => { listener = null } } },
-      locale: { get: () => 'zh-cn' },
+      locale: { get: () => language, onChange(fn) { changed = fn; return () => { changed = undefined } } },
       renderers: { register(spec) {
         providers.set(spec.rendererId, spec)
         return { dispose() { providers.delete(spec.rendererId) } }
@@ -217,6 +218,13 @@ test('WaveDrom 显示原始数据和可展开的解析错误，只用当前实�
   await page.evaluate(() => theme(true))
   assert.match(await block.innerText(), /JSON5: invalid character .* at 3:/)
   assert.equal(await block.evaluate(el => el.scrollWidth), 240)
+  await block.locator('details').evaluate(el => { window.details = el; language('en') })
+  assert.match(await block.innerText(), /WaveDrom: Use JSON or JSON5.*Line 3/)
+  assert.match(await block.innerText(), /Render log[\s\S]*invalid character/)
+  assert.ok(await block.getByRole('button', { name: 'Locate error' }).isVisible())
+  assert.ok(await block.getByRole('button', { name: 'Render again' }).isVisible())
+  assert.ok(await block.locator('details').evaluate(el => el === window.details && el.open))
+  await page.evaluate(() => language('zh-cn'))
   const locate = block.getByRole('button', { name: '定位错误' })
   await locate.click()
   assert.deepEqual(await page.evaluate(() => hit), [3, true, true])
@@ -234,7 +242,8 @@ test('WaveDrom 显示原始数据和可展开的解析错误，只用当前实�
   await log.click()
   assert.match(await block.innerText(), /TypeError: diagram/)
   await mount(timing)
-  await page.evaluate(() => old.click())
+  await page.evaluate(() => { old.click(); language('en') })
+  assert.equal(await page.evaluate(() => old.textContent), '重新渲染', '已替换的提示不再订阅语言变化')
   verifyPaint(examples[0], await block.locator('img').evaluate(inspectWave))
 })
 

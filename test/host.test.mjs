@@ -214,6 +214,16 @@ test('两步固定工具链只登记相对安装清单；工具状态变更时�
   assert.equal(current.tools.dvisvgm, 'available')
   assert.deepEqual({ ...first.tools }, { xelatex: 'unconfigured', dvisvgm: 'unconfigured' })
   assert.doesNotMatch(JSON.stringify(current), /secret/)
+  const path = '/secret/dvisvgm'
+  update({ tool: 'dvisvgm', status: 'available', path, missingRuntime: 'font.map' })
+  const missing = await watch(null)
+  assert.equal(missing.tools.dvisvgm, 'unavailable', '路径正确不等于运行依赖齐全')
+  assert.doesNotMatch(JSON.stringify(missing), /secret|font\.map/)
+  update({ tool: 'dvisvgm', status: 'available', path, missingRuntime: 'next.map' })
+  const next = await watch(null)
+  assert.equal(next.toolsRevision, missing.toolsRevision + 1, '重新检测时缺项变化应通知页面')
+  update({ tool: 'dvisvgm', status: 'available', path })
+  assert.equal((await watch(null)).tools.dvisvgm, 'available')
 })
 
 async function resources(manager, storage) {
