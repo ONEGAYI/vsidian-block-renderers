@@ -25,6 +25,12 @@ test('停用期仍可读写设置，实时分发有效值，不用用户默认�
     settings: {
       registerDefinitions(defs, groups) {
         assert.deepEqual(Array.from(groups, g => g.key), ['tikz', 'wavedrom'])
+        for (const key of ['tikz.portablePreamble', 'tikz.systemPreamble']) {
+          const definition = defs.find(d => d.key === key)
+          assert.equal(definition?.type, 'string', key)
+          assert.ok(definition.multiline && definition.group === 'tikz')
+          assert.equal(definition.default, '')
+        }
         defaults = Object.fromEntries(defs.map(d => [d.key, d.default]))
       },
       registerPage({ entry, css }) {
@@ -84,6 +90,20 @@ test('停用期仍可读写设置，实时分发有效值，不用用户默认�
   const inherited = await read(null)
   assert.deepEqual([...inherited.effective.wavedrom.aliases], ['Wave'])
   assert.equal(inherited.effective.wavedrom.enabled, true)
+  const key = 'tikz.portablePreamble'
+  const preset = '\\usepackage{amsmath}\n\\newcommand{\\Sample}{采样}'
+  assert.ok((await write({ scope: 'user', key, value: preset })).ok)
+  assert.ok((await write({ scope: 'workspace', key: 'tikz.systemPreamble', value: 'system' })).ok)
+  const empty = await write({ scope: 'workspace', key, value: '' })
+  assert.equal(empty.snapshot.user.tikz.portablePreamble, preset)
+  assert.equal(empty.snapshot.effective.tikz.portablePreamble, '')
+  assert.equal(empty.snapshot.effective.tikz.systemPreamble, 'system')
+  for (const value of [false, [], 'x'.repeat(16385)]) {
+    assert.equal((await write({ scope: 'workspace', key, value })).ok, false)
+  }
+  const revert = await write({ scope: 'workspace', key, clear: true })
+  assert.equal(revert.snapshot.effective.tikz.portablePreamble, preset)
+  assert.equal(revert.snapshot.user.tikz.systemPreamble, '')
 })
 
 async function resources(manager, storage) {

@@ -8,6 +8,7 @@ import { SDK_BRIDGE_REGISTRY_GLOBAL } from '../tools/sdkBridge.mjs'
 import { csp, editor, origin } from '../probes/portable/probe.mjs'
 import { register } from './register.mjs'
 import { inspectWave } from './paint.mjs'
+import { drawings, documentSource } from './inputSamples.mjs'
 
 const dir = process.env.TIKZ_PACKAGE_DIR
 assert.ok(dir, 'Set TIKZ_PACKAGE_DIR to the tikz/ folder containing 0.4.0/ and 0.3.0/')
@@ -78,7 +79,27 @@ try {
     assert.ok(paint.ink > 1000 && paint.labels.includes('采样幅度') && paint.labels.includes('信号输出'))
     console.log(version, Object.keys(engine.assets.files).length, Object.keys(engine.fonts).length, paint)
     await page.screenshot({ path: 'out/runtime-' + version + '.jpg', quality: 80 })
-    for (const bad of ['\\input{not-in-bundle.tex}', '\\begin{tikzpicture}\\special{dvisvgm:raw <script>alert(1)</script>}\\end{tikzpicture}']) {
+    for (const { name, source, paths, labels, math } of drawings) {
+      await page.evaluate(value => draw(value), source)
+      await page.locator('#target img, #target pre').waitFor({ timeout: 15000 })
+      assert.ok(await image.count(), name + ': ' + await page.locator('body').innerText())
+      const result = await image.evaluate(inspectWave)
+      const details = await image.evaluate(el => {
+        const doc = new DOMParser().parseFromString(decodeURIComponent(el.src.split(',')[1]), 'image/svg+xml')
+        return { paths: doc.querySelectorAll('path').length, fonts: doc.querySelectorAll('style').length }
+      })
+      console.log(name, details, result)
+      assert.ok(result.ink > 80, name)
+      if (paths) assert.ok(details.paths >= paths, name)
+      if (math) assert.equal(details.fonts, 1, name)
+      if (labels) for (const label of labels) assert.ok(result.labels.join('').includes(label), name + ': ' + label)
+      await page.screenshot({ path: 'out/' + name + '-' + version + '.jpg', quality: 80 })
+    }
+    await page.evaluate(value => draw(value), documentSource)
+    await page.getByText('Full documents require system LaTeX.', { exact: true }).waitFor({ timeout: 1500 })
+    assert.equal(await page.locator('pre').textContent(), documentSource)
+    for (const bad of ['\\input{not-in-bundle.tex}', '\\usepackage{absent-pkg}\n\\node{looks good};',
+      '\\begin{tikzpicture}\\special{dvisvgm:raw <script>alert(1)</script>}\\end{tikzpicture}']) {
       await page.evaluate(value => draw(value), bad)
       await page.locator('#target pre').waitFor({ timeout: 5000 })
       assert.equal(await page.locator('#target pre').textContent(), bad)

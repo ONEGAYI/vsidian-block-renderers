@@ -1,0 +1,43 @@
+# TikZ 基础图形
+
+## 一条绘图指令
+
+无需写环境，下面的圆由一行指令绘制。
+
+```tikz
+\draw[blue, thick] (0,0) circle (0.6cm);
+```
+
+## 已有绘图环境
+
+保留环境参数，斜线应穿过长方形的两个顶点。
+
+```tikz
+\begin{tikzpicture}[x=8mm,y=6mm]
+  \draw (0,0) rectangle (2,1);
+  \draw[red] (0,0) -- (2,1);
+\end{tikzpicture}
+```
+
+## 块内导言区
+
+先加载宏包、定义公式，再画带边框的节点。声明只对这个围栏生效。
+
+```tikz
+\usepackage{amsmath}
+\newcommand{\Energy}{E=mc^2}
+\node[draw,rounded corners,inner sep=6pt] {$\Energy$};
+```
+
+## 完整文档
+
+这段自带文档类。便携引擎保留源码并提供系统 LaTeX 设置入口，不自动切换引擎。
+
+```tikz
+\documentclass[tikz]{standalone}
+\begin{document}
+\begin{tikzpicture}
+  \draw (0,0) -- (1,0) -- (0.5,1) -- cycle;
+\end{tikzpicture}
+\end{document}
+```
