@@ -1,0 +1,1206 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Vsidian Block Renderers — Hero Motion Composition</title>
+<style>
+  :root {
+    /* ember editorial palette */
+    --ground: #fdfbf7;
+    --deep: #f3ebe1;
+    --card: #fffcf8;
+    --line: #e4d7c8;
+    --mute: #8e7a69;
+    --ink: #2b1d14;
+    --accent: #ec682e;
+    --accent2: #f4965c;
+    /* true-to-product diagram inks */
+    --blue: #1a56db;
+    --red: #dc2626;
+    --teal: #0d8a8a;
+    --green: #17a05e;
+    --magenta: #bf237c;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1200px;
+    height: 520px;
+    overflow: hidden;
+    background: var(--ground);
+    font-family: "Noto Sans SC", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  #stage {
+    position: relative;
+    width: 1200px;
+    height: 520px;
+    overflow: hidden;
+  }
+  canvas {
+    position: absolute;
+    inset: 0;
+    width: 1200px;
+    height: 520px;
+    display: block;
+  }
+  #hud {
+    position: fixed;
+    left: 12px;
+    bottom: 10px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    background: rgba(43, 29, 20, 0.85);
+    color: #fdfbf7;
+    font: 12px/1.4 "Cascadia Mono", Consolas, monospace;
+    display: none;
+    z-index: 10;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="c" width="1200" height="520"></canvas>
+  <div id="hud"></div>
+</div>
+<script>
+(() => {
+  'use strict';
+
+  const W = 1200;
+  const H = 520;
+  const DUR = 11.45;
+  const FPS = 24;
+
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const hud = document.getElementById('hud');
+
+  // --- Deterministic math, curves, analytical spring, operator camera ---
+  const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const invLerp = (a, b, v) => a === b ? (v >= b ? 1 : 0) : clamp((v - a) / (b - a));
+  const sstep = (a, b, v) => { const u = invLerp(a, b, v); return u * u * (3 - 2 * u); };
+  const ease = {
+    linear: t => clamp(t),
+    sineInOut: t => { t = clamp(t); return 0.5 - 0.5 * Math.cos(Math.PI * t); },
+    cubicOut: t => { t = clamp(t); return 1 - Math.pow(1 - t, 3); },
+    cubicInOut: t => { t = clamp(t); return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; },
+    quintInOut: t => { t = clamp(t); return t < 0.5 ? 16 * Math.pow(t, 5) : 1 - Math.pow(-2 * t + 2, 5) / 2; },
+    expoOut: t => { t = clamp(t); return t === 1 ? 1 : 1 - Math.pow(2, -10 * t); },
+    expoInOut: t => {
+      t = clamp(t);
+      if (t === 0 || t === 1) return t;
+      return t < 0.5 ? Math.pow(2, 20 * t - 10) / 2 : (2 - Math.pow(2, -20 * t + 10)) / 2;
+    },
+  };
+
+  // Closed-form damped harmonic spring (0 -> 1)
+  function spring(t, t0, { w = 15, z = 0.72 } = {}) {
+    const dt = t - t0;
+    if (dt <= 0) return 0;
+    if (dt > 2.4) return 1;
+    if (z < 1) {
+      const wd = w * Math.sqrt(1 - z * z);
+      return 1 - Math.exp(-z * w * dt) * (Math.cos(wd * dt) + (z * w / wd) * Math.sin(wd * dt));
+    }
+    return 1 - Math.exp(-w * dt) * (1 + w * dt);
+  }
+
+  function rng(seed) {
+    let s = seed >>> 0;
+    return () => {
+      s = (s + 0x6D2B79F5) >>> 0;
+      let r = Math.imul(s ^ (s >>> 15), 1 | s);
+      r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
+      return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function shake(t, t0, { amp = 6, decay = 11, seed = 1 } = {}) {
+    const dt = t - t0;
+    if (dt <= 0 || dt > 0.65) return { x: 0, y: 0, rot: 0 };
+    const env = Math.exp(-decay * dt);
+    const f1 = 26 + (seed % 7) * 2.1;
+    const f2 = 31 + (seed % 5) * 2.7;
+    return {
+      x: amp * env * Math.sin(f1 * dt + seed),
+      y: amp * 0.75 * env * Math.cos(f2 * dt + seed * 1.7),
+      rot: (amp / 1900) * env * Math.sin((f1 + 5) * dt),
+    };
+  }
+
+  // Keyframed camera (interpolates x, y, log-zoom, rot)
+  function evalCamera(t, keys) {
+    if (t <= keys[0].t) return { ...keys[0], rot: keys[0].rot || 0 };
+    const last = keys[keys.length - 1];
+    if (t >= last.t) return { ...last, rot: last.rot || 0 };
+    for (let i = 0; i < keys.length - 1; i++) {
+      const a = keys[i], b = keys[i + 1];
+      if (t >= a.t && t <= b.t) {
+        const u = (b.curve || ease.cubicInOut)((t - a.t) / (b.t - a.t));
+        const lz = lerp(Math.log(a.zoom), Math.log(b.zoom), u);
+        return {
+          x: lerp(a.x, b.x, u),
+          y: lerp(a.y, b.y, u),
+          zoom: Math.exp(lz),
+          rot: lerp(a.rot || 0, b.rot || 0, u),
+        };
+      }
+    }
+    return { ...last, rot: last.rot || 0 };
+  }
+
+  // Fixed subtle 256x256 paper grain (deterministic, zero flicker during holds)
+  const grainCanvas = document.createElement('canvas');
+  grainCanvas.width = 256;
+  grainCanvas.height = 256;
+  {
+    const gctx = grainCanvas.getContext('2d');
+    const img = gctx.createImageData(256, 256);
+    const rand = rng(20261212);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const bright = rand() > 0.5 ? 255 : 40;
+      img.data[i] = bright;
+      img.data[i + 1] = bright;
+      img.data[i + 2] = bright;
+      img.data[i + 3] = Math.floor(rand() * 5);
+    }
+    gctx.putImageData(img, 0, 0);
+  }
+  const grainPattern = ctx.createPattern(grainCanvas, 'repeat');
+
+  // --- Camera keys & rhythm choreography (dead-still holds!) ---
+  // World coordinate system:
+  // Note card spans x: [-330, +330], y: [-375, +375] (width 660, height 750)
+  // Row 0 (Code fence hook): y = -265
+  // Row 1 (Circle + WaveDrom): y = -132
+  // Row 2 (Chinese Math Nodes + RC Circuit): y = +46
+  // Row 3 (pgfplots 5-point Chart): y = +232
+  // Final hero pose: note card rests at screen x ~ 875, y = 260 (world camera x = -500, zoom = 0.575)
+  const CAM_KEYS = [
+    { t: 0.00, x: 0,    y: -265, zoom: 1.88, rot: 0 },
+    { t: 1.40, x: 0,    y: -265, zoom: 1.88, rot: 0, curve: ease.linear },            // Beat 1 hold
+    { t: 2.15, x: 2,    y: -136, zoom: 1.50, rot: -0.004, curve: ease.expoInOut },    // Beat 2 whip to WaveDrom
+    { t: 2.55, x: 2,    y: -136, zoom: 1.48, rot: 0, curve: ease.cubicOut },
+    { t: 3.60, x: 2,    y: -136, zoom: 1.48, rot: 0, curve: ease.linear },            // Beat 3 dead-still hold (1.05s)
+    { t: 4.35, x: 2,    y: 44,   zoom: 1.56, rot: 0.004, curve: ease.expoInOut },     // Beat 4 chase wire to Nodes + RC
+    { t: 4.70, x: 2,    y: 44,   zoom: 1.54, rot: 0, curve: ease.cubicOut },
+    { t: 5.75, x: 2,    y: 44,   zoom: 1.54, rot: 0, curve: ease.linear },            // Beat 5 dead-still hold (1.05s)
+    { t: 6.38, x: 4,    y: 230,  zoom: 1.48, rot: -0.003, curve: ease.expoInOut },    // Beat 6 drop to pgfplots
+    { t: 6.70, x: 4,    y: 230,  zoom: 1.48, rot: 0, curve: ease.linear },            // brief beat pause before pull-back
+    { t: 7.75, x: -458, y: 0,    zoom: 0.595, rot: 0, curve: ease.quintInOut },       // Beat 7 dramatic pull-back revealing full note on right
+    { t: 10.55, x: -458, y: 0,   zoom: 0.595, rot: 0, curve: ease.linear },           // Beat 8 DEAD-STILL HERO POSTER HOLD (2.80s!)
+    { t: 11.45, x: 0,   y: -265, zoom: 1.88, rot: 0, curve: ease.quintInOut },        // Beat 9 seamless loop dive back to code line
+  ];
+
+  const HITS = [
+    [2.08, 4.5, 13],
+    [4.30, 4.2, 13],
+    [6.34, 4.0, 14],
+    [7.72, 2.5, 15],
+  ];
+
+  // Operator hand float is strictly 0 inside every hold so rests stay byte-identical
+  function handEnv(t) {
+    const m1 = sstep(1.38, 1.55, t) * (1 - sstep(2.35, 2.52, t));
+    const m2 = sstep(3.58, 3.74, t) * (1 - sstep(4.50, 4.66, t));
+    const m3 = sstep(5.73, 5.88, t) * (1 - sstep(6.48, 6.64, t));
+    const m4 = sstep(6.70, 6.90, t) * (1 - sstep(7.52, 7.70, t));
+    return m1 + m2 + m3 + m4;
+  }
+
+  function camAt(t) {
+    const c = evalCamera(t, CAM_KEYS);
+    const e = handEnv(t) * 2.6;
+    let x = c.x + (e ? e * (Math.sin(2.1 * t) + 0.5 * Math.sin(3.7 * t + 1)) / c.zoom : 0);
+    let y = c.y + (e ? e * (Math.sin(1.7 * t + 2) + 0.5 * Math.sin(3.1 * t)) / c.zoom : 0);
+    let rot = c.rot;
+    for (const [th, amp, decay] of HITS) {
+      const s = shake(t, th, { amp, decay, seed: Math.round(th * 100) });
+      x += s.x / c.zoom;
+      y += s.y / c.zoom;
+      rot += s.rot;
+    }
+    return { x, y, zoom: c.zoom, rot };
+  }
+
+  // --- Polyline / partial-path helpers (for living ink strokes) ---
+  function polyLen(pts) {
+    let total = 0;
+    for (let i = 1; i < pts.length; i++) {
+      total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    }
+    return total;
+  }
+
+  function drawPartialPoly(pts, startFrac, endFrac, style, width, cap = 'round', join = 'round') {
+    const f0 = clamp(startFrac, 0, 1);
+    const f1 = clamp(endFrac, 0, 1);
+    if (f1 <= f0 + 1e-4) return null;
+    const total = polyLen(pts);
+    const d0 = f0 * total;
+    const d1 = f1 * total;
+    let acc = 0;
+    let started = false;
+    let tip = pts[pts.length - 1];
+
+    ctx.save();
+    ctx.beginPath();
+    for (let i = 1; i < pts.length; i++) {
+      const ax = pts[i - 1][0], ay = pts[i - 1][1];
+      const bx = pts[i][0], by = pts[i][1];
+      const seg = Math.hypot(bx - ax, by - ay);
+      if (seg < 1e-6) continue;
+      const s0 = acc, s1 = acc + seg;
+      if (s1 >= d0 && s0 <= d1) {
+        const u0 = clamp((d0 - s0) / seg, 0, 1);
+        const u1 = clamp((d1 - s0) / seg, 0, 1);
+        const x0 = lerp(ax, bx, u0), y0 = lerp(ay, by, u0);
+        const x1 = lerp(ax, bx, u1), y1 = lerp(ay, by, u1);
+        if (!started) {
+          ctx.moveTo(x0, y0);
+          started = true;
+        } else {
+          ctx.lineTo(x0, y0);
+        }
+        ctx.lineTo(x1, y1);
+        tip = [x1, y1];
+      }
+      acc = s1;
+    }
+    ctx.strokeStyle = style;
+    ctx.lineWidth = width;
+    ctx.lineCap = cap;
+    ctx.lineJoin = join;
+    ctx.stroke();
+    ctx.restore();
+    return tip;
+  }
+
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, r);
+  }
+
+  // --- Precomputed diagram paths in world coordinates ---
+  // 1. Living carrier stroke #1: from code semicolon (215, -252) -> blue circle (-205, -132, r=36) -> WaveDrom clk
+  const CIRCLE_CX = -205;
+  const CIRCLE_CY = -132;
+  const CIRCLE_R = 36;
+
+  // Launch arc computed dynamically from exact semicolon position of code line -> top of circle
+  function makeLaunchPath(semiX, semiY) {
+    const pts = [];
+    const p0 = [semiX, semiY], c1 = [semiX + 38, semiY + 48], c2 = [-182, -214], p1 = [CIRCLE_CX, CIRCLE_CY - CIRCLE_R];
+    for (let i = 0; i <= 28; i++) {
+      const u = i / 28, iu = 1 - u;
+      pts.push([
+        iu * iu * iu * p0[0] + 3 * iu * iu * u * c1[0] + 3 * iu * u * u * c2[0] + u * u * u * p1[0],
+        iu * iu * iu * p0[1] + 3 * iu * iu * u * c1[1] + 3 * iu * u * u * c2[1] + u * u * u * p1[1],
+      ]);
+    }
+    return pts;
+  }
+
+  // Circle path (full 360 deg + tangent run into WaveDrom clk)
+  const CIRCLE_PTS = (() => {
+    const pts = [];
+    for (let i = 0; i <= 48; i++) {
+      const a = -Math.PI / 2 + (i / 48) * Math.PI * 2;
+      pts.push([CIRCLE_CX + Math.cos(a) * CIRCLE_R, CIRCLE_CY + Math.sin(a) * CIRCLE_R]);
+    }
+    return pts;
+  })();
+
+  // Tangent bridge from circle right side (-169, -132) -> WaveDrom clk start (-98, -162)
+  const BRIDGE_1_2 = [
+    [CIRCLE_CX + CIRCLE_R, CIRCLE_CY],
+    [-142, -132],
+    [-124, -162],
+    [-98, -162],
+  ];
+
+  // WaveDrom clk square wave (6 cycles across x = -98..+248)
+  const CLK_PTS = (() => {
+    const pts = [[-98, -158]];
+    const step = 28;
+    let x = -98;
+    for (let i = 0; i < 6; i++) {
+      pts.push([x, -180], [x + step, -180], [x + step, -158], [x + step * 2, -158]);
+      x += step * 2;
+    }
+    return pts;
+  })();
+
+  // Bridge #2: from WaveDrom clk end (+238, -158) -> sweep down-left into Row 2 Chinese nodes & RC circuit
+  const BRIDGE_2_3 = (() => {
+    const pts = [
+      [238, -158],
+      [272, -158],
+      [272, -52],
+      [-264, -52],
+      [-264, 38],
+      [-248, 38],
+    ];
+    return pts;
+  })();
+
+  // RC Circuit main upper blue wire (from x = +16 to +252 at y = 38 with crisp resistor zigzag!)
+  const RC_BLUE_PTS = [
+    [16, 38],
+    [66, 38],
+    [73, 25], [85, 51], [97, 25], [109, 51], [121, 25], [133, 51], [140, 38],
+    [252, 38],
+  ];
+
+  // Bridge #3: from RC output (+252, 38) -> drops down and curves into pgfplots X/Y axes!
+  const BRIDGE_3_4 = [
+    [252, 38],
+    [276, 38],
+    [276, 128],
+    [-212, 128],
+    [-212, 294],
+  ];
+
+  // pgfplots 5-point data curve (0,1)->(1,3)->(2,2)->(3,4)->(4,1)
+  const PLOT_X0 = -212;
+  const PLOT_Y0 = 278;
+  const PLOT_W = 424;
+  const PLOT_H = 128;
+  const PLOT_DATA = [
+    [0, 1], [1, 3], [2, 2], [3, 4], [4, 1],
+  ].map(([vx, vy]) => [
+    PLOT_X0 + (vx / 4) * PLOT_W,
+    PLOT_Y0 - (vy / 5) * PLOT_H,
+  ]);
+
+  // --- Screen-space ground (clean warm editorial paper for crisp GIF LZW compression) ---
+  function drawGround() {
+    ctx.fillStyle = '#fbf8f2';
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = '#e8ddd0';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, W - 2, H - 2);
+  }
+
+  // Far parallax dot lattice (makes camera pans/whips palpable!)
+  function drawLattice(cam) {
+    const depth = 1.32;
+    const step = 44;
+    const zoom = 1 + (cam.zoom - 1) / depth;
+    const ox = -cam.x / depth;
+    const oy = -cam.y / depth;
+
+    ctx.save();
+    ctx.translate(W / 2, H / 2);
+    ctx.rotate(cam.rot * 0.45);
+    ctx.scale(zoom, zoom);
+    ctx.translate(ox, oy);
+
+    const halfW = W / (2 * zoom) + step * 2;
+    const halfH = H / (2 * zoom) + step * 2;
+    const minX = Math.floor((-ox - halfW) / step) * step;
+    const maxX = Math.ceil((-ox + halfW) / step) * step;
+    const minY = Math.floor((-oy - halfH) / step) * step;
+    const maxY = Math.ceil((-oy + halfH) / step) * step;
+
+    ctx.fillStyle = 'rgba(165, 145, 125, 0.24)';
+    const r = 1.15 / zoom;
+    for (let x = minX; x <= maxX; x += step) {
+      for (let y = minY; y <= maxY; y += step) {
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  // --- World-space note card & living elements ---
+  function drawWorld(t, cam) {
+    ctx.save();
+    ctx.translate(W / 2, H / 2);
+    ctx.rotate(cam.rot);
+    ctx.scale(cam.zoom, cam.zoom);
+    ctx.translate(-cam.x, -cam.y);
+
+    // Loop return envelope (fades diagrams smoothly back into code at t = 10.65..11.42)
+    const loopBack = 1 - sstep(10.68, 11.30, t);
+
+    // 1) Vsidian Note Paper Card (resolves cleanly during Beat 7 pull-back)
+    const paperVis = sstep(6.62, 7.52, t) * (1 - sstep(10.62, 11.18, t));
+    if (paperVis > 0.005) {
+      ctx.save();
+      ctx.globalAlpha = paperVis;
+      // Soft ambient contact shadow
+      ctx.shadowColor = 'rgba(43, 29, 20, 0.11)';
+      ctx.shadowBlur = 32 * cam.zoom;
+      ctx.shadowOffsetY = 14 * cam.zoom;
+      roundRect(-332, -376, 664, 752, 18);
+      ctx.fillStyle = '#fffcf8';
+      ctx.fill();
+      ctx.shadowColor = 'transparent';
+
+      // Crisp paper border
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = '#e4d7c8';
+      ctx.stroke();
+
+      // Top Vsidian tab header strip
+      ctx.beginPath();
+      ctx.moveTo(-332, -326);
+      ctx.lineTo(332, -326);
+      ctx.strokeStyle = '#ede2d5';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      // Window status dots (warm muted)
+      const dots = ['#ec682e', '#e5b25d', '#62a87c'];
+      dots.forEach((col, idx) => {
+        ctx.beginPath();
+        ctx.arc(-304 + idx * 17, -351, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = col;
+        ctx.fill();
+      });
+
+      // File title & Live Preview pill
+      ctx.fillStyle = '#2b1d14';
+      ctx.font = '600 15px "Cascadia Mono", Consolas, monospace';
+      ctx.fillText('lab-notes.md', -242, -346);
+
+      roundRect(184, -365, 124, 26, 13);
+      ctx.fillStyle = '#f6ece0';
+      ctx.fill();
+      ctx.fillStyle = '#8e7a69';
+      ctx.font = '500 13px "Noto Sans SC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('实时预览 · Live', 246, -347);
+      ctx.textAlign = 'left';
+
+      // Subtle gutter line numbers on left margin
+      ctx.fillStyle = '#c8b8a6';
+      ctx.font = '400 12px "Cascadia Mono", Consolas, monospace';
+      ctx.textAlign = 'right';
+      const lines = [
+        [-265, '01'], [-168, '04'], [-110, '08'],
+        [24, '14'], [62, '18'], [178, '25'], [290, '32'],
+      ];
+      for (const [ly, num] of lines) ctx.fillText(num, -296, ly);
+      ctx.textAlign = 'left';
+      ctx.restore();
+    }
+
+    // 2) Beat 1 — Hook Code Fence Row (y = -265)
+    // At t = 0..1.45: full vivid code line typing & holding; after caret leaves, gently settles into crisp quiet code line inside note!
+    const codeText = '\\draw[blue] (0,0) circle (0.6cm);';
+    const typed = t < 0.72
+      ? Math.floor(lerp(18, codeText.length, ease.cubicOut(invLerp(0.05, 0.72, t))))
+      : t > 11.15
+        ? Math.floor(lerp(codeText.length, 18, ease.cubicInOut(invLerp(11.15, 11.45, t))))
+        : codeText.length;
+    const shownCode = codeText.slice(0, typed);
+    const codeSettled = sstep(1.48, 2.00, t) * loopBack;
+
+    ctx.save();
+    // Balanced code block frame (expands gently into full note width once settled)
+    const boxW = lerp(476, 540, codeSettled);
+    const boxX = -boxW / 2, boxY = -302, boxH = 74;
+    roundRect(boxX, boxY, boxW, boxH, 11);
+    ctx.fillStyle = codeSettled > 0.5 ? '#faf4ec' : '#fffaf3';
+    ctx.fill();
+    ctx.lineWidth = lerp(1.5, 1.1, codeSettled);
+    ctx.strokeStyle = codeSettled > 0.5 ? '#ebe0d3' : '#dfd0bf';
+    ctx.stroke();
+
+    // Fence tag badge ```tikz
+    roundRect(boxX + 14, boxY + 10, 62, 20, 5);
+    ctx.fillStyle = 'rgba(236, 104, 46, 0.12)';
+    ctx.fill();
+    ctx.fillStyle = '#ec682e';
+    ctx.font = '600 12px "Cascadia Mono", Consolas, monospace';
+    ctx.fillText('```tikz', boxX + 20, boxY + 24);
+
+    // Subtle status pill on right of code box once rendered
+    if (codeSettled > 0.05) {
+      ctx.save();
+      ctx.globalAlpha = codeSettled * 0.9;
+      ctx.fillStyle = '#8e7a69';
+      ctx.font = '500 12px "Noto Sans SC", sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText('离开代码块 → 矢量成图', boxX + boxW - 16, boxY + 24);
+      ctx.textAlign = 'left';
+      ctx.restore();
+    }
+
+    // Syntax-colored code line
+    ctx.font = '500 20px "Cascadia Mono", Consolas, monospace';
+    const baseTextX = boxX + 20;
+    const baseTextY = boxY + 54;
+    const segments = [
+      { s: '\\draw', c: '#1a56db' },
+      { s: '[blue]', c: '#ec682e' },
+      { s: ' (0,0) ', c: '#2b1d14' },
+      { s: 'circle', c: '#0d8a8a' },
+      { s: ' (0.6cm);', c: '#2b1d14' },
+    ];
+    let remain = shownCode.length;
+    let curX = baseTextX;
+    for (const seg of segments) {
+      if (remain <= 0) break;
+      const part = seg.s.slice(0, remain);
+      ctx.fillStyle = seg.c;
+      ctx.fillText(part, curX, baseTextY);
+      curX += ctx.measureText(part).width;
+      remain -= seg.s.length;
+    }
+    const semiX = baseTextX + ctx.measureText(codeText).width - 4;
+
+    // Terracotta Caret — THE VISIBLE CAUSE!
+    const caretFlick = ease.expoOut(invLerp(1.40, 1.66, t));
+    const caretReturn = sstep(11.10, 11.40, t);
+    const caretVis = (1 - sstep(1.58, 1.72, t)) + caretReturn;
+    if (caretVis > 0.02) {
+      const cx = curX + 4 + (caretReturn > 0.01 ? 0 : caretFlick * 46);
+      const cy = baseTextY - 19;
+      ctx.save();
+      ctx.globalAlpha = clamp(caretVis, 0, 1);
+      ctx.fillStyle = '#ec682e';
+      roundRect(cx, cy, 3.2, 24, 1.6);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+
+    // 3) Living Ink Launch Trail (erupts directly from the semicolon!)
+    const launchHead = ease.expoOut(invLerp(1.44, 1.76, t));
+    const launchTail = ease.cubicInOut(invLerp(1.62, 1.98, t));
+    if (launchHead > launchTail + 0.002 && t < 2.2) {
+      const tip = drawPartialPoly(makeLaunchPath(semiX, baseTextY - 4), launchTail, launchHead, '#ec682e', 3.0);
+      if (tip) {
+        ctx.beginPath();
+        ctx.arc(tip[0], tip[1], 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#ec682e';
+        ctx.fill();
+      }
+    }
+
+    // 4) Row 1 — Blue TikZ Circle + WaveDrom Timing Diagram (y = -132)
+    const circProg = ease.expoOut(invLerp(1.62, 2.02, t)) * loopBack;
+    if (circProg > 0.005) {
+      // Subtle paper plate behind circle
+      const plateAlpha = sstep(1.75, 2.15, t) * loopBack;
+      ctx.save();
+      ctx.globalAlpha = plateAlpha;
+      roundRect(-270, -196, 130, 124, 10);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.strokeStyle = '#ece2d6';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      ctx.restore();
+
+      // Blue circle stroke
+      drawPartialPoly(CIRCLE_PTS, 0, circProg, '#1a56db', 3.2);
+
+      // Subtle radius tick & 0.6cm annotation
+      const ann = spring(t, 2.05, { w: 16, z: 0.78 }) * loopBack;
+      if (ann > 0.02) {
+        ctx.save();
+        ctx.globalAlpha = clamp(ann, 0, 1);
+        ctx.strokeStyle = 'rgba(26, 86, 219, 0.32)';
+        ctx.setLineDash([3, 3]);
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(CIRCLE_CX, CIRCLE_CY);
+        ctx.lineTo(CIRCLE_CX + CIRCLE_R, CIRCLE_CY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#1a56db';
+        ctx.beginPath();
+        ctx.arc(CIRCLE_CX, CIRCLE_CY, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#8e7a69';
+        ctx.font = '500 11px "Cascadia Mono", Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('r = 0.6cm', CIRCLE_CX, CIRCLE_CY + CIRCLE_R + 18);
+        ctx.textAlign = 'left';
+        ctx.restore();
+      }
+    }
+
+    // Bridge 1 -> 2 (unrolls circle into clk wave, then retracts cleanly into clean note layout)
+    const b1Head = ease.expoOut(invLerp(1.82, 2.04, t));
+    const b1Tail = ease.cubicInOut(invLerp(2.18, 2.48, t));
+    if (b1Head > b1Tail + 0.002 && t < 2.6) {
+      drawPartialPoly(BRIDGE_1_2, b1Tail, b1Head, '#1a56db', 2.4);
+    }
+
+    // WaveDrom Timing Diagram Card (-126 .. +270, y = -196 .. -72)
+    const waveProg = ease.expoOut(invLerp(1.94, 2.38, t)) * loopBack;
+    if (waveProg > 0.005) {
+      const cardPop = spring(t, 1.98, { w: 16, z: 0.80 }) * loopBack;
+      ctx.save();
+      ctx.globalAlpha = clamp(cardPop, 0, 1);
+      roundRect(-126, -196, 396, 124, 10);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.strokeStyle = '#ece2d6';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+
+      // Subtle vertical clock gridlines
+      ctx.strokeStyle = 'rgba(142, 122, 105, 0.14)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 3]);
+      for (let i = 0; i <= 12; i++) {
+        const gx = -98 + i * 28;
+        ctx.beginPath();
+        ctx.moveTo(gx, -184);
+        ctx.lineTo(gx, -96);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
+      // Signal names
+      ctx.fillStyle = '#6f5c4d';
+      ctx.font = '600 12px "Cascadia Mono", Consolas, monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText('clk', -104, -165);
+      ctx.fillText('en', -104, -137);
+      ctx.fillText('data', -104, -108);
+      ctx.textAlign = 'left';
+      ctx.restore();
+
+      // Living clk waveform drawn by the continuous ink!
+      drawPartialPoly(CLK_PTS, 0, waveProg, '#2b1d14', 2.1, 'square', 'miter');
+
+      // Rising-edge arrows on clk
+      const arrVis = sstep(2.14, 2.40, t) * loopBack;
+      if (arrVis > 0.02) {
+        ctx.save();
+        ctx.globalAlpha = arrVis;
+        ctx.fillStyle = '#ec682e';
+        for (let i = 0; i < 6; i++) {
+          const ax = -98 + i * 56;
+          ctx.beginPath();
+          ctx.moveTo(ax, -173);
+          ctx.lineTo(ax - 3.6, -166);
+          ctx.lineTo(ax + 3.6, -166);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // en signal & A5 / 3C data bus blocks
+      const busPop = spring(t, 2.18, { w: 15, z: 0.76 }) * loopBack;
+      if (busPop > 0.02) {
+        ctx.save();
+        ctx.globalAlpha = clamp(busPop, 0, 1);
+        // en trace (low -> high -> low)
+        ctx.strokeStyle = '#17a05e';
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(-98, -130);
+        ctx.lineTo(-42, -130);
+        ctx.lineTo(-42, -148);
+        ctx.lineTo(126, -148);
+        ctx.lineTo(126, -130);
+        ctx.lineTo(238, -130);
+        ctx.stroke();
+
+        // Data bus: idle -> A5 (blue) -> 3C (emerald) -> idle
+        const drawHexCell = (x0, x1, yMid, fill, border, label) => {
+          const h = 11;
+          ctx.beginPath();
+          ctx.moveTo(x0, yMid);
+          ctx.lineTo(x0 + 6, yMid - h);
+          ctx.lineTo(x1 - 6, yMid - h);
+          ctx.lineTo(x1, yMid);
+          ctx.lineTo(x1 - 6, yMid + h);
+          ctx.lineTo(x0 + 6, yMid + h);
+          ctx.closePath();
+          ctx.fillStyle = fill;
+          ctx.fill();
+          ctx.strokeStyle = border;
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          if (label) {
+            ctx.fillStyle = '#2b1d14';
+            ctx.font = '700 12px "Cascadia Mono", Consolas, monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText(label, (x0 + x1) / 2, yMid + 4);
+            ctx.textAlign = 'left';
+          }
+        };
+        drawHexCell(-98, -42, -112, '#f1ebe2', '#c8b8a6', '');
+        drawHexCell(-42, 42, -112, 'rgba(26, 86, 219, 0.14)', '#1a56db', 'A5');
+        drawHexCell(42, 126, -112, 'rgba(23, 160, 94, 0.16)', '#17a05e', '3C');
+        drawHexCell(126, 238, -112, '#f1ebe2', '#c8b8a6', '');
+
+        // Tiny beat caption (fades softly when full note pulls back)
+        const capA = clamp(busPop, 0, 1) * (1 - sstep(6.75, 7.25, t));
+        if (capA > 0.02) {
+          ctx.globalAlpha = capA;
+          ctx.fillStyle = '#8e7a69';
+          ctx.font = '500 11.5px "Noto Sans SC", sans-serif';
+          ctx.textAlign = 'right';
+          ctx.fillText('WaveDrom · 时序 / 寄存器 / 逻辑门', 260, -79);
+          ctx.textAlign = 'left';
+        }
+        ctx.restore();
+      }
+    }
+
+    // Bridge 2 -> 3: wire shoots from WaveDrom end -> Row 2 (Chinese nodes + RC circuit)
+    const b2Head = ease.expoInOut(invLerp(3.62, 4.10, t));
+    const b2Tail = ease.cubicInOut(invLerp(4.02, 4.46, t));
+    if (b2Head > b2Tail + 0.002 && t < 4.6) {
+      const tip = drawPartialPoly(BRIDGE_2_3, b2Tail, b2Head, '#ec682e', 2.4);
+      if (tip) {
+        ctx.beginPath();
+        ctx.arc(tip[0], tip[1], 4.0, 0, Math.PI * 2);
+        ctx.fillStyle = '#ec682e';
+        ctx.fill();
+      }
+    }
+
+    // 5) Row 2 — TikZ Chinese Math Nodes + RC Circuit Card (y = +44)
+    const r2Card = spring(t, 4.00, { w: 15, z: 0.78 }) * loopBack;
+    if (r2Card > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = clamp(r2Card, 0, 1);
+      roundRect(-270, -32, 540, 150, 10);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.strokeStyle = '#ece2d6';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      ctx.restore();
+
+      // Left half: Chinese + Math TikZ Nodes (arrive FIRST from orange carrier wire -> feed RC circuit!)
+      const n1 = spring(t, 4.02, { w: 17, z: 0.74 }) * loopBack;
+      const n2 = spring(t, 4.14, { w: 17, z: 0.74 }) * loopBack;
+      if (n1 > 0.01) {
+        ctx.save();
+        ctx.translate(-194, 38 + (1 - n1) * 14);
+        ctx.scale(lerp(0.92, 1, n1), lerp(0.92, 1, n1));
+        ctx.globalAlpha = clamp(n1, 0, 1);
+        roundRect(-52, -22, 104, 44, 8);
+        ctx.fillStyle = '#fffcf8';
+        ctx.fill();
+        ctx.strokeStyle = '#2b1d14';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.fillStyle = '#2b1d14';
+        ctx.font = '500 16px "Noto Serif SC", Georgia, serif';
+        ctx.fillText('采样', -38, 6);
+        ctx.font = 'italic 17px Georgia, serif';
+        ctx.fillText('x', 6, 6);
+        ctx.font = 'italic 12px Georgia, serif';
+        ctx.fillText('n', 16, 11);
+        ctx.restore();
+      }
+      // Connecting teal arrow between nodes
+      const naProg = ease.expoOut(invLerp(4.10, 4.28, t)) * loopBack;
+      if (naProg > 0.01) {
+        drawPartialPoly([[-142, 38], [-102, 38]], 0, naProg, '#0d8a8a', 2.2);
+        if (naProg > 0.85) {
+          ctx.fillStyle = '#0d8a8a';
+          ctx.beginPath();
+          ctx.moveTo(-98, 38);
+          ctx.lineTo(-108, 33);
+          ctx.lineTo(-108, 43);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      if (n2 > 0.01) {
+        ctx.save();
+        ctx.translate(-46, 38 + (1 - n2) * 14);
+        ctx.scale(lerp(0.92, 1, n2), lerp(0.92, 1, n2));
+        ctx.globalAlpha = clamp(n2, 0, 1);
+        roundRect(-52, -22, 104, 44, 8);
+        ctx.fillStyle = '#fffcf8';
+        ctx.fill();
+        ctx.strokeStyle = '#2b1d14';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.fillStyle = '#2b1d14';
+        ctx.font = '500 16px "Noto Serif SC", Georgia, serif';
+        ctx.fillText('滤波', -38, 6);
+        ctx.font = 'italic 17px Georgia, serif';
+        ctx.fillText('y', 6, 6);
+        ctx.font = 'italic 12px Georgia, serif';
+        ctx.fillText('n', 16, 11);
+        ctx.restore();
+      }
+
+      // Subtle vertical divider between nodes and circuit
+      ctx.save();
+      ctx.globalAlpha = clamp(r2Card, 0, 1) * 0.55;
+      ctx.strokeStyle = '#e8dccd';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(12, -14);
+      ctx.lineTo(12, 98);
+      ctx.stroke();
+      ctx.restore();
+
+      // Right half: True-to-example blue/red RC Filter circuit (follows directly from nodes!)
+      const rcBlue = ease.expoOut(invLerp(4.22, 4.58, t)) * loopBack;
+      const rcRed = ease.expoOut(invLerp(4.36, 4.68, t)) * loopBack;
+      if (rcBlue > 0.01) {
+        drawPartialPoly(RC_BLUE_PTS, 0, rcBlue, '#1a56db', 2.6, 'round', 'round');
+        // Input & output hollow terminals + junction dot
+        ctx.save();
+        ctx.globalAlpha = clamp(rcBlue * 1.4, 0, 1);
+        for (const tx of [28, 248]) {
+          ctx.beginPath();
+          ctx.arc(tx, 38, 4.2, 0, Math.PI * 2);
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+          ctx.strokeStyle = '#1a56db';
+          ctx.lineWidth = 2.0;
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.arc(192, 38, 4.2, 0, Math.PI * 2);
+        ctx.fillStyle = '#1a56db';
+        ctx.fill();
+        // R label
+        ctx.fillStyle = '#1a56db';
+        ctx.font = 'italic 600 16px Georgia, serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('R', 103, 14);
+        ctx.textAlign = 'left';
+        ctx.restore();
+      }
+      if (rcRed > 0.01) {
+        const cy1 = 62, cy2 = 72;
+        drawPartialPoly([[192, 38], [192, cy1]], 0, clamp(rcRed * 2, 0, 1), '#dc2626', 2.4);
+        if (rcRed > 0.35) {
+          const p = clamp((rcRed - 0.35) / 0.65, 0, 1);
+          ctx.save();
+          ctx.strokeStyle = '#dc2626';
+          ctx.lineWidth = 2.6;
+          // Capacitor plates
+          const hw = 18 * p;
+          ctx.beginPath();
+          ctx.moveTo(192 - hw, cy1); ctx.lineTo(192 + hw, cy1);
+          ctx.moveTo(192 - hw, cy2); ctx.lineTo(192 + hw, cy2);
+          ctx.stroke();
+          // Lower leg + ground symbol
+          drawPartialPoly([[192, cy2], [192, 92]], 0, p, '#dc2626', 2.4);
+          ctx.strokeStyle = '#2b1d14';
+          ctx.lineWidth = 2.0;
+          const gw = 14 * p;
+          ctx.beginPath();
+          ctx.moveTo(192 - gw, 92); ctx.lineTo(192 + gw, 92);
+          ctx.moveTo(192 - gw * 0.62, 97); ctx.lineTo(192 + gw * 0.62, 97);
+          ctx.moveTo(192 - gw * 0.28, 102); ctx.lineTo(192 + gw * 0.28, 102);
+          ctx.stroke();
+          // C label
+          ctx.globalAlpha = p;
+          ctx.fillStyle = '#dc2626';
+          ctx.font = 'italic 600 16px Georgia, serif';
+          ctx.fillText('C', 218, 72);
+          ctx.restore();
+        }
+      }
+
+      // Quiet beat caption (fades on pull-back)
+      const r2Cap = sstep(4.50, 4.75, t) * (1 - sstep(6.75, 7.25, t)) * loopBack;
+      if (r2Cap > 0.02) {
+        ctx.save();
+        ctx.globalAlpha = r2Cap;
+        ctx.fillStyle = '#8e7a69';
+        ctx.font = '500 12px "Noto Sans SC", sans-serif';
+        ctx.fillText('TikZ · 中文公式、电路与宏包，便携离线可用', -254, 104);
+        ctx.restore();
+      }
+    }
+
+    // Bridge 3 -> 4: ink wire drops from RC output -> pgfplots origin
+    const b3Head = ease.expoInOut(invLerp(5.76, 6.20, t));
+    const b3Tail = ease.cubicInOut(invLerp(6.14, 6.50, t));
+    if (b3Head > b3Tail + 0.002 && t < 6.65) {
+      const tip = drawPartialPoly(BRIDGE_3_4, b3Tail, b3Head, '#0d8a8a', 2.4);
+      if (tip) {
+        ctx.beginPath();
+        ctx.arc(tip[0], tip[1], 4.2, 0, Math.PI * 2);
+        ctx.fillStyle = '#0d8a8a';
+        ctx.fill();
+      }
+    }
+
+    // 6) Row 3 — pgfplots 5-point Chart Card (y = +230)
+    const plotCard = spring(t, 6.02, { w: 16, z: 0.78 }) * loopBack;
+    if (plotCard > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = clamp(plotCard, 0, 1);
+      roundRect(-270, 134, 540, 198, 10);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.strokeStyle = '#ece2d6';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+
+      // Grid lines
+      ctx.strokeStyle = 'rgba(142, 122, 105, 0.16)';
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const gx = PLOT_X0 + (i / 4) * PLOT_W;
+        ctx.beginPath();
+        ctx.moveTo(gx, PLOT_Y0);
+        ctx.lineTo(gx, PLOT_Y0 - PLOT_H);
+        ctx.stroke();
+      }
+      for (let j = 0; j <= 5; j++) {
+        const gy = PLOT_Y0 - (j / 5) * PLOT_H;
+        ctx.beginPath();
+        ctx.moveTo(PLOT_X0, gy);
+        ctx.lineTo(PLOT_X0 + PLOT_W, gy);
+        ctx.stroke();
+      }
+
+      // Axes frame
+      ctx.strokeStyle = '#6f5c4d';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(PLOT_X0, PLOT_Y0 - PLOT_H, PLOT_W, PLOT_H);
+
+      // Axis ticks & numbers
+      ctx.fillStyle = '#8e7a69';
+      ctx.font = '500 11px "Cascadia Mono", Consolas, monospace';
+      ctx.textAlign = 'center';
+      for (let i = 0; i <= 4; i++) {
+        ctx.fillText(String(i), PLOT_X0 + (i / 4) * PLOT_W, PLOT_Y0 + 16);
+      }
+      ctx.textAlign = 'right';
+      for (let j = 0; j <= 5; j++) {
+        ctx.fillText(String(j), PLOT_X0 - 9, PLOT_Y0 - (j / 5) * PLOT_H + 4);
+      }
+      ctx.textAlign = 'left';
+      ctx.restore();
+
+      // Teal 5-point data polyline traced live!
+      const plotLine = ease.expoOut(invLerp(6.14, 6.62, t)) * loopBack;
+      const tip = drawPartialPoly(PLOT_DATA, 0, plotLine, '#0d8a8a', 3.0);
+      if (tip && t < 6.66) {
+        ctx.beginPath();
+        ctx.arc(tip[0], tip[1], 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#ec682e';
+        ctx.fill();
+      }
+
+      // Data markers pop in sequentially
+      PLOT_DATA.forEach(([px, py], idx) => {
+        const mp = spring(t, 6.18 + idx * 0.08, { w: 20, z: 0.68 }) * loopBack;
+        if (mp > 0.02) {
+          ctx.beginPath();
+          ctx.arc(px, py, 4.6 * clamp(mp, 0, 1.2), 0, Math.PI * 2);
+          ctx.fillStyle = '#0d8a8a';
+          ctx.fill();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+        }
+      });
+
+      const pCap = sstep(6.35, 6.58, t) * (1 - sstep(6.75, 7.25, t)) * loopBack;
+      if (pCap > 0.02) {
+        ctx.save();
+        ctx.globalAlpha = pCap;
+        ctx.fillStyle = '#8e7a69';
+        ctx.font = '500 12px "Noto Sans SC", sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText('pgfplots · 支持系统 LaTeX 读取外部 CSV', 256, 320);
+        ctx.textAlign = 'left';
+        ctx.restore();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  // --- Screen-space Hero Poster Typography (Beat 8: t = 7.55 .. 10.65) ---
+  function drawHeroOverlay(t) {
+    const exit = 1 - sstep(10.56, 10.92, t);
+    if (t < 7.45 || exit <= 0.005) return;
+
+    const pEyebrow = spring(t, 7.52, { w: 15, z: 0.78 }) * exit;
+    const pTitle1  = spring(t, 7.62, { w: 14, z: 0.76 }) * exit;
+    const pTitle2  = spring(t, 7.72, { w: 14, z: 0.76 }) * exit;
+    const pSub     = spring(t, 7.86, { w: 14, z: 0.80 }) * exit;
+    const pRule    = ease.expoOut(invLerp(7.92, 8.28, t)) * exit;
+    const pTags    = spring(t, 8.00, { w: 14, z: 0.82 }) * exit;
+
+    const leftX = 68;
+
+    // Eyebrow pill
+    if (pEyebrow > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = clamp(pEyebrow, 0, 1);
+      const y = 114 + (1 - pEyebrow) * 14;
+      roundRect(leftX, y, 166, 28, 14);
+      ctx.fillStyle = 'rgba(236, 104, 46, 0.11)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(236, 104, 46, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(leftX + 16, y + 14, 4, 0, Math.PI * 2);
+      ctx.fillStyle = '#ec682e';
+      ctx.fill();
+
+      ctx.fillStyle = '#b94b1b';
+      ctx.font = '600 12px "Cascadia Mono", Consolas, monospace';
+      ctx.fillText('VSIDIAN ADD-ON', leftX + 28, y + 18.5);
+      ctx.restore();
+    }
+
+    // Editorial Hero Display Title (2 clean lines)
+    if (pTitle1 > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = clamp(pTitle1, 0, 1);
+      const y = 198 + (1 - pTitle1) * 20;
+      ctx.fillStyle = '#2b1d14';
+      ctx.font = '700 48px "Noto Serif SC", Georgia, serif';
+      ctx.fillText('Vsidian', leftX, y);
+      ctx.restore();
+    }
+    if (pTitle2 > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = clamp(pTitle2, 0, 1);
+      const y = 252 + (1 - pTitle2) * 20;
+      ctx.fillStyle = '#ec682e';
+      ctx.font = '700 48px "Noto Serif SC", Georgia, serif';
+      ctx.fillText('Block Renderers', leftX, y);
+      ctx.restore();
+    }
+
+    // Pain-point-to-value Subtitle
+    if (pSub > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = clamp(pSub, 0, 1);
+      const y = 304 + (1 - pSub) * 16;
+      ctx.fillStyle = '#4e3c30';
+      ctx.font = '600 22px "Noto Sans SC", "Microsoft YaHei UI", sans-serif';
+      ctx.fillText('写下纯文本源码，离开代码块即刻成图', leftX, y);
+      ctx.font = '400 15px "Noto Sans SC", "Microsoft YaHei UI", sans-serif';
+      ctx.fillStyle = '#8e7a69';
+      ctx.fillText('波形、电路、公式与论文插图原地渲染，不另存图片、不上传云端', leftX, y + 32);
+      ctx.restore();
+    }
+
+    // Accent hairline rule
+    if (pRule > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = clamp(pRule, 0, 1);
+      ctx.strokeStyle = '#e4d7c8';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(leftX, 366);
+      ctx.lineTo(leftX + 490 * pRule, 366);
+      ctx.stroke();
+      ctx.strokeStyle = '#ec682e';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(leftX, 366);
+      ctx.lineTo(leftX + 54 * pRule, 366);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 3 quiet capability stamps
+    if (pTags > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = clamp(pTags, 0, 1);
+      const y = 392 + (1 - pTags) * 14;
+      const items = [
+        { dot: '#17a05e', text: 'WaveDrom 随包可用' },
+        { dot: '#1a56db', text: 'TikZ 便携离线' },
+        { dot: '#0d8a8a', text: '系统 LaTeX 外部数据' },
+      ];
+      let cx = leftX;
+      ctx.font = '500 14px "Noto Sans SC", "Microsoft YaHei UI", sans-serif';
+      for (const item of items) {
+        const tw = ctx.measureText(item.text).width;
+        const pw = tw + 30;
+        roundRect(cx, y, pw, 30, 8);
+        ctx.fillStyle = '#fffcf8';
+        ctx.fill();
+        ctx.strokeStyle = '#e4d7c8';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(cx + 13, y + 15, 3.6, 0, Math.PI * 2);
+        ctx.fillStyle = item.dot;
+        ctx.fill();
+
+        ctx.fillStyle = '#3d2c21';
+        ctx.fillText(item.text, cx + 23, y + 20);
+        cx += pw + 10;
+      }
+      ctx.restore();
+    }
+  }
+
+  // --- Pure deterministic seek(t) contract ---
+  function renderAt(t) {
+    const tt = ((t % DUR) + DUR) % DUR;
+    const cam = camAt(tt);
+    drawGround();
+    drawLattice(cam);
+    drawWorld(tt, cam);
+    drawHeroOverlay(tt);
+    if (hud.style.display === 'block') {
+      hud.textContent = `t=${tt.toFixed(3)}s / ${DUR}s · cam=(${cam.x.toFixed(0)}, ${cam.y.toFixed(0)}, z=${cam.zoom.toFixed(2)})`;
+    }
+  }
+
+  // Screen travel estimator for adaptive 180-deg shutter motion blur
+  window.__motion = (t0, t1) => {
+    const a = camAt(clamp(t0, 0, DUR));
+    const b = camAt(clamp(t1, 0, DUR));
+    const dx = (b.x - a.x) * ((a.zoom + b.zoom) / 2);
+    const dy = (b.y - a.y) * ((a.zoom + b.zoom) / 2);
+    const dz = Math.abs(Math.log(b.zoom / a.zoom)) * 420;
+    const camMove = Math.hypot(dx, dy) + dz;
+    // Also account for fast ink strokes in bursts
+    const inBurst = (t1 >= 1.40 && t0 <= 2.45) || (t1 >= 3.60 && t0 <= 4.65) || (t1 >= 5.75 && t0 <= 6.65);
+    return inBurst ? Math.max(camMove, 22) : camMove;
+  };
+
+  window.__meta = { dur: DUR, fps: FPS, width: W, height: H };
+  window.__seek = async (t) => {
+    renderAt(t);
+    return true;
+  };
+  window.__ready = document.fonts.ready.then(() => {
+    renderAt(0);
+    return true;
+  });
+
+  // Live preview (?play) & frame pin (?t=6.4&hud)
+  const params = new URLSearchParams(location.search);
+  if (params.has('hud')) hud.style.display = 'block';
+  window.__ready.then(() => {
+    if (params.has('t')) {
+      renderAt(parseFloat(params.get('t')) || 0);
+    } else if (params.has('play')) {
+      let start = null;
+      const tick = (now) => {
+        if (start === null) start = now;
+        renderAt(((now - start) / 1000) % DUR);
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    }
+  });
+})();
+</script>
+</body>
+</html>
