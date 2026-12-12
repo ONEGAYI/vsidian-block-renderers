@@ -2,7 +2,8 @@ import * as vscode from 'vscode'
 import { observe, readEngine, type Reader } from './runtime'
 import { migration, type Migration, type Storage } from './migration'
 import { observeTools, type ToolManager } from './tools'
-import { engines, ids, maxAliases, maxLength, maxPreamble, preambles, resolveAliases, types,
+import { messages } from './messages'
+import { displayOptions, engines, ids, maxAliases, maxLength, maxPreamble, preambles, resolveAliases, types,
   type Preamble, type Preferences, type Scope, type Snapshot, type Type } from './renderers'
 
 interface Settings {
@@ -44,6 +45,8 @@ function preferences(values: Record<string, unknown> = {}): Preferences {
     const aliases = values[id + '.aliases']
     return {
       enabled: typeof enabled === 'boolean' ? enabled : true,
+      appearance: displayOptions.appearance.find(v => v === values[id + '.appearance']) ?? types[id].appearance,
+      width: displayOptions.width.find(v => v === values[id + '.width']) ?? types[id].width,
       aliases: Array.isArray(aliases) && aliases.length <= maxAliases &&
         aliases.every(value => typeof value === 'string' && value.length <= maxLength)
         ? aliases : [types[id].alias],
@@ -63,7 +66,7 @@ function preferences(values: Record<string, unknown> = {}): Preferences {
 }
 
 function setup({ settings, channel, runtimeResources, storage, tools }: Setup) {
-  const switchesAndAliases = ids.flatMap(group => {
+  const perType = ids.flatMap(group => {
     const { name, alias } = types[group]
     return [
       { group, key: group + '.enabled', title: '启用 ' + name + ' · Enable ' + name, type: 'boolean', default: true },
@@ -71,9 +74,15 @@ function setup({ settings, channel, runtimeResources, storage, tools }: Setup) {
         group, key: group + '.aliases', title: name + ' 别名 · Aliases', type: 'array',
         items: { kind: 'string', maxLength }, maxItems: maxAliases, default: [alias],
       },
+      ...(['appearance', 'width'] as const).map(field => ({
+        group, key: group + '.' + field, type: 'string', default: types[group][field],
+        title: name + ' ' + messages[field]['zh-cn'] + ' · ' + messages[field].en,
+        enum: displayOptions[field],
+        enumLabels: Object.fromEntries(displayOptions[field].map(key => [key, messages[key]])),
+      })),
     ]
   })
-  const definitions = [...switchesAndAliases, {
+  const definitions = [...perType, {
     group: 'tikz' as const, key: 'tikz.engine', title: 'TikZ 渲染引擎 · Engine', type: 'string',
     default: 'portable', enum: engines, enumLabels: {
       portable: { en: 'Portable (WASM)', 'zh-cn': '便携引擎（WASM）' }, system: { en: 'System LaTeX', 'zh-cn': '系统 LaTeX' },
@@ -148,8 +157,8 @@ function setup({ settings, channel, runtimeResources, storage, tools }: Setup) {
       })
       if (errors.some(Boolean)) return { ok: false }
       next = aliases
-    } else if (def.key === 'tikz.engine') {
-      if (!engines.some(engine => engine === value)) return { ok: false }
+    } else if ('enum' in def && def.enum) {
+      if (!def.enum.some(option => option === value)) return { ok: false }
     } else if (def.type === 'string') {
       if (typeof value !== 'string' || value.length > maxPreamble) return { ok: false }
     } else if (typeof value !== 'boolean') return { ok: false }

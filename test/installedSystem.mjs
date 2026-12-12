@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { documentSource, drawings, preamble, specialist } from './inputSamples.mjs'
-import { inspectWave } from './paint.mjs'
+import { appearance, documentSource, drawings, preamble, specialist } from './inputSamples.mjs'
+import { displayPaint, inspectWave } from './paint.mjs'
 import { launchInstalled, webviewWith } from './vscode.mjs'
 
 // 必须预先指定可执行文件的可信目录；自动识别到别的安装时不批准执行。
@@ -12,7 +12,9 @@ const file = name => join(bin, name + (process.platform === 'win32' ? '.exe' : '
 const normalized = path => process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path)
 const once = process.argv.includes('--once')
 const full = { name: 'full', source: documentSource }
-const samples = once || process.argv.includes('--pair') ? [drawings[0], full] : [...drawings, full, ...specialist]
+const colors = process.argv.includes('--appearance')
+const samples = colors ? [{ name: 'timeline', source: appearance }, full]
+  : once || process.argv.includes('--pair') ? [drawings[0], full] : [...drawings, full, ...specialist]
 const fence = sample => ['```tikz', sample.source, '```'].join('\n')
 const note = ['# Drawings', ...samples.map(fence), 'End'].join('\n\n')
 const { app, page, dir } = await launchInstalled({ 'drawings.md': note }, { customDialogs: true })
@@ -85,6 +87,7 @@ try {
     console.log('Verified:', saved)
   }
   await text(settings, 'System LaTeX · Paths verified').waitFor()
+  if (colors) await settings.getByRole('combobox', { name: 'TikZ · Appearance' }).selectOption('dark')
   assert.equal(await button(tools, 'Open folder').count(), 2)
   assert.equal(await button(tools, 'Remove').count(), 0)
   for (const [label, value] of [['Portable preamble', '\\PortableOnly'],
@@ -134,6 +137,13 @@ try {
       }
     })
     console.log(sample.name, result.ink, details)
+    if (colors) {
+      const paint = await image.evaluate(displayPaint)
+      console.log(sample.name, paint)
+      assert.deepEqual(paint.background, [31, 31, 31, 255])
+      assert.ok(paint.ink > 80, '深底上需有可见笔画')
+      if (index === 0) assert.ok(paint.orange > 100 && paint.overflow === 0 && paint.width < paint.naturalWidth)
+    }
     assert.ok(result.ink > 80 && !details.privatePath)
     if (sample.math || sample.labels) assert.ok(details.uses >= 4)
     if (sample.name === 'circuitikz') {
@@ -142,6 +152,23 @@ try {
     if (sample.name === 'pgfplots') assert.ok(details.colors.includes('#008080') && details.uses >= 11)
   }
   await shot('rendered')
+  if (colors) {
+    await images.first().hover()
+    await button(editor, 'Open in popup').click()
+    const diagram = editor.locator('svg[viewBox]:visible').filter({ has: editor.locator('defs path') })
+    await diagram.waitFor({ timeout: 40000 })
+    const info = await diagram.evaluate(el => ({
+      paths: el.querySelectorAll('path').length, glyphs: el.querySelectorAll('use').length,
+      width: el.getBoundingClientRect().width, viewBox: el.getAttribute('viewBox'),
+      orange: [...el.querySelectorAll('path, use')].some(node => getComputedStyle(node).fill === 'rgb(230, 102, 25)'),
+    }))
+    console.log('System popup:', info)
+    assert.equal(info.viewBox, await images.first().evaluate(el =>
+      new DOMParser().parseFromString(decodeURIComponent(el.src.split(',')[1]), 'image/svg+xml').documentElement.getAttribute('viewBox')))
+    assert.ok(info.width > 500 && info.glyphs > 5 && info.orange)
+    await shot('popup')
+    await page.keyboard.press('Escape')
+  }
   if (!once) {
     await images.last().scrollIntoViewIfNeeded()
     await shot('rendered-tail')

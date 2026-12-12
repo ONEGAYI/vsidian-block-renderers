@@ -5,19 +5,23 @@ import { SDK_BRIDGE_REGISTRY_GLOBAL } from '../tools/sdkBridge.mjs'
 import { inspectWave } from './paint.mjs'
 
 // 只从组件公开登记的挂载入口驱动；模拟平台的逐次真实手势、来源租约与撤权。
-async function fixture(t) {
+async function fixture(t, appearance = 'original') {
   const browser = await chromium.launch()
   t.after(() => browser.close())
   const page = await browser.newPage({ offline: true })
   page.setDefaultTimeout(2000)
   await page.setContent('<main id="block"></main>')
   await page.addScriptTag({ path: 'dist/editor.js' })
-  await page.evaluate(async key => {
+  await page.evaluate(async ({ key, appearance }) => {
     const [{ factory }] = window[key]
     let renderer
     const a = { id: 'A' }, b = { id: 'B' }
     const label = src => src === a ? 'A' : src === b ? 'B' : 'wrong'
     const gesture = e => e ? e.isTrusted && e.target.isConnected : undefined
+    const listeners = new Set()
+    window.invalidate = origin => {
+      for (const item of listeners) if (!origin || origin === label(item.src)) item.fn()
+    }
     window.queries = []
     window.reads = []
     window.runs = []
@@ -31,7 +35,7 @@ async function fixture(t) {
         return { ok: true, result: {
           revision: 0, tools: { xelatex: 'available', dvisvgm: 'available' }, toolsRevision: 1,
           effective: { wavedrom: { enabled: false, aliases: [] },
-            tikz: { enabled: true, aliases: [], engine: 'system', systemPreamble: '' } },
+            tikz: { enabled: true, aliases: [], engine: 'system', systemPreamble: '', appearance, width: 'fit' } },
         } }
       } },
       renderers: {
@@ -52,8 +56,9 @@ async function fixture(t) {
             return grant ? { status: 'allowed', bytes: new Uint8Array([reads.length]) } : { status: 'denied' }
           },
           onDidInvalidate(src, fn) {
-            window.invalidate = fn
-            return { dispose() { window.invalidate = null } }
+            const item = { src, fn }
+            listeners.add(item)
+            return { dispose() { listeners.delete(item) } }
           },
         },
         execution: { async run(src, job, { event, signal }) {
@@ -74,7 +79,8 @@ async function fixture(t) {
       language: 'tikz', mode, source: origin === 'A' ? a : origin === 'B' ? b : undefined,
       revealLine(line, event) { window.hit = [line, gesture(event)]; return true },
     })
-  }, SDK_BRIDGE_REGISTRY_GLOBAL)
+    window.popup = code => renderer.exportSvg(code, 'tikz', { language: 'tikz', mode: 'reading', source: b })
+  }, { key: SDK_BRIDGE_REGISTRY_GLOBAL, appearance })
   const block = page.locator('#block')
   return { page, block, image: block.locator('img[alt="TikZ"]'), source: block.locator('pre') }
 }
@@ -209,8 +215,33 @@ test('无来源、缺文件、越界、断连均不留旧图；撤权后迟到�
   assert.equal(await image.count(), 0)
 })
 
-test('外部文件超限显示原路径；子图与主文同号报错时只定位主文原行', async t => {
-  const { page, block, source } = await fixture(t)
+test('弹窗只按 B 静默取外部文件，不复用 A 的一次许可或申请读取与执行', async t => {
+  const { page, block, image } = await fixture(t)
+  const code = '\\addplot table {../points.csv};'
+  await page.evaluate(text => {
+    permissions['../points.csv'] = 'permission-required'
+    mount(text, 'A')
+  }, code)
+  await block.getByRole('button', { name: 'Allow reading' }).click()
+  await image.waitFor()
+  await assert.rejects(page.evaluate(text => popup(text), code))
+  assert.deepEqual(await page.evaluate(() => queries), [['A', '../points.csv'], ['B', '../points.csv']])
+  assert.equal(await page.evaluate(() => runs.length), 1)
+  await page.evaluate(() => { window.permissions = {}; window.allowed = false })
+  await assert.rejects(page.evaluate(text => popup(text), code))
+  const svg = await page.evaluate(text => { window.allowed = true; return popup(text) }, code)
+  assert.match(svg, /width="48"/)
+  assert.deepEqual(await page.evaluate(() => reads), [['A', '../points.csv', true]])
+  assert.deepEqual(await page.evaluate(() => runs.slice(1).map(r => [r.source, r.gesture, r.job.inputs[1]])), [
+    ['B', undefined, { name: 'br1.csv', reference: '../points.csv' }],
+    ['B', undefined, { name: 'br1.csv', reference: '../points.csv' }],
+  ])
+  await page.evaluate(() => invalidate('A'))
+  assert.equal(await image.count(), 0, '弹窗释放不影响原来源的撤权监听')
+})
+
+test('外部文件超限显示原路径；含自动配色行时子图与主文同号报错只定位主文原行', async t => {
+  const { page, block, source } = await fixture(t, 'dark')
   const code = '\\input{../part.tex}\n\\draww (0,0) -- (1,0);'
   const locate = block.getByRole('button', { name: 'Locate error' })
   await page.evaluate(text => {
@@ -223,6 +254,7 @@ test('外部文件超限显示原路径；子图与主文同号报错时只定�
   assert.equal(await locate.count(), 0)
 
   const [main, part] = await page.evaluate(() => runs[0].job.inputs)
+  assert.match(main.text, /\\AtBeginDocument\{.*\\color/)
   assert.deepEqual(part, { name: 'br1.tex', reference: '../part.tex' })
   const line = main.text.split('\n').findIndex(s => s.includes('\\draww')) + 1
   assert.ok(line > 2)

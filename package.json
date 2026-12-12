@@ -45,6 +45,7 @@
     "test:installed": "node test/smoke.mjs",
     "test:portable": "node test/portable.mjs",
     "test:inputs": "node test/installedInputs.mjs",
+    "test:appearance": "node test/installedAppearance.mjs",
     "test:system": "node test/installedSystem.mjs",
     "test:external": "node test/installedExternal.mjs --single && node test/installedExternal.mjs",
     "test:runtime": "node test/installedPortable.mjs",

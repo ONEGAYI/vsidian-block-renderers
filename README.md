@@ -46,6 +46,15 @@
 
 实时预览中，点「定位错误」可直接编辑出错行。行号从围栏内第一行算起。如果错误来自设置里的导言区，请到对应引擎的导言区修改。阅读模式、无法确定源码行或本体未提供定位功能时不显示定位按钮。见 [R09 验证记录](docs/research/r09.md)。
 
+## 看长波形，保留论文配色
+
+在「Vsidian 设置 → 第三方组件 → Vsidian Block Renderers」分别展开 WaveDrom 或 TikZ。两项设置可单独改，切到「当前工作区」后还能选「继承」恢复用户默认值。
+
+- **外观**：WaveDrom 默认跟随编辑器，TikZ 默认保留原始配色。也可固定为浅色或深色。作者指定的笔色不会反转，波形里明确写下的 `config.skin: 'default'` 或 `'dark'` 优先。
+- **超宽图形**：[长波形](examples/wavedrom/timing.md#长波形横向查看完整一帧)默认横向滚动，从 `Start` 读到 `Stop`；[采样时间轴](examples/tikz/appearance.md)默认等比缩小。悬停图形，点「弹窗查看」可看整图、放大或拖动。
+
+见 [R11 两种引擎的实装验证](docs/research/r11.md)。
+
 ## 本地构建
 
 使用 Node 24、npm 11 和已加入 PATH 的 `vsce`（本次使用 3.9.1）。本机没有 Playwright 对应浏览器时，在安装依赖后运行 `npx playwright install chromium --only-shell`。

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { chromium } from 'playwright'
-import { inspectWave } from './paint.mjs'
+import { displayPaint, inspectWave } from './paint.mjs'
 import { examples, invalid, verifyPaint } from './waveExamples.mjs'
 import { SDK_BRIDGE_REGISTRY_GLOBAL } from '../tools/sdkBridge.mjs'
 
@@ -19,13 +19,18 @@ async function openWave(t) {
   const info = await page.evaluate(async key => {
     const [{ addonId, factory }] = window[key]
     const providers = new Map()
-    await factory({
-      channel: { request: async (_topic, known) => known === null
-        ? { ok: true, result: { revision: 0, runtime: { status: 'missing' }, effective: {
-          wavedrom: { enabled: true, aliases: ['wavejson'] },
+    let accept, revision = 0, dark = false, listener
+    window.theme = value => { dark = value; listener?.({ dark }) }
+    window.change = async (appearance = 'editor', width = 'scroll') => {
+      accept({ ok: true, result: { revision: revision++, runtime: { status: 'missing' }, effective: {
+          wavedrom: { enabled: true, aliases: ['wavejson'], appearance, width },
           tikz: { enabled: true, aliases: ['tikzjax'] },
-        } } }
-        : { ok: false, reason: 'released' } },
+        } } })
+      await new Promise(resolve => setTimeout(resolve))
+    }
+    const pending = factory({
+      channel: { request: () => new Promise(resolve => { accept = resolve }) },
+      themeEnvironment: { get: () => ({ dark }), onChange(fn) { listener = fn; return () => { listener = null } } },
       locale: { get: () => 'zh-cn' },
       renderers: { register(spec) {
         providers.set(spec.rendererId, spec)
@@ -33,6 +38,8 @@ async function openWave(t) {
       } },
       onDispose() {},
     })
+    await change()
+    await pending
     window.renderer = providers.get('wavedrom')
     const { rendererId, languages, aliases, caseInsensitive, modes } = window.renderer
     return { addonId, rendererId, languages, aliases, caseInsensitive, modes, hasTikz: providers.has('tikz') }
@@ -43,6 +50,62 @@ async function openWave(t) {
   }, { code, language })
   return { info, page, block, original, mount }
 }
+
+test('三类图跟随编辑器，指定皮肤和显式颜色优先；弹窗取整图，宽度仅作用于正文', async t => {
+  const { page, block, mount } = await openWave(t)
+  const img = block.locator('img')
+  const paint = () => img.evaluate(displayPaint)
+  for (const { code } of [examples[1], examples[2], examples[4]]) {
+    await page.evaluate(() => theme(false))
+    await mount(code)
+    const light = await paint()
+    assert.deepEqual(light.background, [255, 255, 255, 255])
+    await page.evaluate(() => theme(true))
+    const dark = await paint()
+    assert.deepEqual(dark.background, [31, 31, 31, 255])
+    assert.ok(light.ink > 100 && dark.ink > 100)
+    assert.equal(light.naturalWidth, dark.naturalWidth)
+  }
+  const frame = examples[1].code
+  await mount(frame)
+  const original = await paint()
+  assert.ok(original.overflow > 2000 && original.orange > 5)
+  await page.evaluate(() => change('light', 'fit'))
+  const scaled = await paint()
+  assert.deepEqual(scaled.background, [255, 255, 255, 255])
+  assert.equal(scaled.overflow, 0)
+  assert.ok(Math.abs(scaled.width - 240) < 1, '等比换算允许不足一个 CSS 像素的舍入')
+  assert.ok(Math.abs(scaled.height - 240 * original.naturalHeight / original.naturalWidth) < 1)
+  assert.ok(scaled.orange > 5)
+  const svg = await page.evaluate(code => renderer.exportSvg(code, 'wavejson'), frame)
+  assert.equal(svg, await img.evaluate(el => decodeURIComponent(el.src.split(',')[1])))
+  assert.match(svg, /width="2620"/)
+  assert.match(svg, /Stop/)
+  await page.evaluate(() => { theme(false); return change('dark') })
+  assert.deepEqual((await paint()).background, [31, 31, 31, 255])
+  await mount(frame.replace('hscale: 4', "skin: 'default', hscale: 4"))
+  assert.deepEqual((await paint()).background, [255, 255, 255, 255])
+  await page.evaluate(() => { theme(true); return change('original') })
+  await mount(frame)
+  assert.deepEqual((await paint()).background, [255, 255, 255, 255])
+  await mount(frame.replace('hscale: 4', "skin: 'dark', hscale: 4"))
+  assert.deepEqual((await paint()).background, [31, 31, 31, 255])
+  await block.evaluate(el => { renderer.release(el); theme(false); return change('editor') })
+  assert.equal(await img.count(), 0)
+})
+
+test('提供给弹窗的 SVG 限于静态绘制，拒绝外部资源与笔记注入的样式表', async t => {
+  const { page } = await openWave(t)
+  assert.deepEqual(await page.evaluate(() => renderer.exportFormats), ['svg'])
+  for (const text of [
+    ['image', { href: 'https://example.invalid/image.svg' }],
+    ['style', 'text{display:none}'],
+    ['tspan', { style: 'fill:url(https://example.invalid/color)' }, 'abc'],
+  ]) {
+    const code = JSON.stringify({ signal: [{ name: 'clk', wave: 'p...' }], head: { text } })
+    await assert.rejects(page.evaluate(code => renderer.exportSvg(code, 'wavedrom'), code))
+  }
+})
 
 test('与 TikZ 同时登记时，WaveDrom 按需绘制离线时序图并随容器释放', async t => {
   const { info, page, block, original, mount } = await openWave(t)
@@ -130,6 +193,8 @@ test('WaveDrom 显示原始数据和可展开的解析错误，只用当前实�
   const log = block.getByText('详细日志', { exact: true })
   assert.doesNotMatch(await block.innerText(), /invalid character/)
   await log.click()
+  assert.match(await block.innerText(), /JSON5: invalid character .* at 3:/)
+  await page.evaluate(() => theme(true))
   assert.match(await block.innerText(), /JSON5: invalid character .* at 3:/)
   assert.equal(await block.evaluate(el => el.scrollWidth), 240)
   const locate = block.getByRole('button', { name: '定位错误' })

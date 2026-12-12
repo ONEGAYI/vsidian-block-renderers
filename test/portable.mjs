@@ -7,8 +7,8 @@ import { chromium } from 'playwright'
 import { SDK_BRIDGE_REGISTRY_GLOBAL } from '../tools/sdkBridge.mjs'
 import { csp, editor, origin } from '../probes/portable/probe.mjs'
 import { register } from './register.mjs'
-import { inspectWave } from './paint.mjs'
-import { drawings, documentSource, specialist } from './inputSamples.mjs'
+import { displayPaint, inspectWave } from './paint.mjs'
+import { appearance, drawings, documentSource, specialist } from './inputSamples.mjs'
 
 const dir = process.env.TIKZ_PACKAGE_DIR
 assert.ok(dir, 'Set TIKZ_PACKAGE_DIR to the tikz/ folder containing 0.4.0/ and 0.3.0/')
@@ -63,13 +63,15 @@ try {
           if (topic === 'tikz.runtime') return { ok: true, result: engine }
           if (payload !== null) return { ok: false, reason: 'released' }
           return { ok: true, result: { revision: 0, runtime: { status: 'ready', version }, effective: {
-            wavedrom: { enabled: false, aliases: [] }, tikz: { enabled: true, aliases: [] },
+            wavedrom: { enabled: false, aliases: [] },
+            tikz: { enabled: true, aliases: [], appearance: 'original', width: 'fit' },
           } } }
         } },
         renderers: { register(item) { renderer = item; return { dispose() {} } } },
         onDispose() {},
       })
       window.draw = code => renderer.mount(document.querySelector('#target'), code, { mode: 'live', language: 'tikz' })
+      window.take = code => renderer.exportSvg(code, 'tikz')
       draw(source)
     }, { key: SDK_BRIDGE_REGISTRY_GLOBAL, version, engine, source })
     const image = page.locator('img[alt="TikZ"]')
@@ -99,6 +101,28 @@ try {
       }
       await page.screenshot({ path: 'out/' + name + '-' + version + '.jpg', quality: 80 })
     }
+    await page.evaluate(value => draw(value), appearance)
+    const full = await image.evaluate(displayPaint)
+    const exported = await page.evaluate(async code => {
+      const svg = await take(code)
+      const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')
+      const img = document.querySelector('#target img')
+      const vector = doc.querySelector('image')?.getAttribute('href')
+      const same = vector === img.getAttribute('src')
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+      await img.decode()
+      return {
+        inlineFont: !!doc.querySelector('style'),
+        vector: vector?.startsWith('data:image/svg+xml'), same,
+      }
+    }, appearance)
+    assert.deepEqual(exported, { inlineFont: false, vector: true, same: true })
+    const popup = await image.evaluate(displayPaint)
+    assert.equal(popup.naturalWidth, full.naturalWidth)
+    assert.equal(popup.naturalHeight, full.naturalHeight)
+    assert.ok(popup.ink > 1000 && popup.orange > 100)
+    assert.ok(Math.abs(full.ink - popup.ink) < 10, '单图 SVG 栅格化保留正文全部字形和线条')
+    console.log('Portable snapshot:', version, popup)
     await page.evaluate(value => draw(value), documentSource)
     await page.getByText('Full documents require system LaTeX.', { exact: true }).waitFor({ timeout: 1500 })
     assert.equal(await page.locator('pre').textContent(), documentSource)

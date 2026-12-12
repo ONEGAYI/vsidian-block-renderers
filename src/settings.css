@@ -153,6 +153,27 @@ body.vscode-dark .br-engine > label > input { color-scheme: dark; }
   border-bottom: 1px solid var(--br-rule);
 }
 
+.br-display {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 12px;
+  padding-top: 12px;
+  font-size: 13px;
+}
+
+.br-choice {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.br-choice select.br-input {
+  width: 100%;
+  background: var(--vscode-dropdown-background);
+  color: var(--vscode-dropdown-foreground);
+  border-color: var(--vscode-dropdown-border, var(--br-edge));
+}
+
 .br-tags {
   display: grid;
   gap: 8px;

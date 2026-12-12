@@ -118,6 +118,56 @@ test('停用期仍可读写设置，实时分发有效值，不用用户默认�
   assert.equal((await write({ key: choice, scope: 'workspace', clear: true })).snapshot.effective.tikz.engine, 'portable')
 })
 
+test('每类图独立保存四档外观和两种超宽行为，工作区可按项恢复', async () => {
+  const { definition } = await register()
+  let defs
+  const user = {}, workspace = {}, topics = new Map()
+  definition.setup({
+    channel: { handle(topic, handle) { topics.set(topic, handle) } },
+    settings: {
+      registerDefinitions(list) { defs = list }, registerPage() {}, onChanged() {},
+      get: () => ({
+        values: { ...user, ...workspace }, userValues: user,
+        sources: Object.fromEntries(Object.keys(workspace).map(key => [key, 'workspace'])),
+      }),
+      async update(scope, patch) {
+        Object.assign(scope === 'workspace' ? workspace : user, patch)
+        return { ok: true }
+      },
+      async clearWorkspaceOverride(key) { delete workspace[key]; return { ok: true } },
+    },
+  })
+  const write = topics.get('renderers.save')
+  const first = await topics.get('renderers.watch')(null)
+  for (const [id, appearance, width] of [['wavedrom', 'editor', 'scroll'], ['tikz', 'original', 'fit']]) {
+    for (const [field, initial, values] of [
+      ['appearance', appearance, ['editor', 'light', 'dark', 'original']],
+      ['width', width, ['fit', 'scroll']],
+    ]) {
+      const key = id + '.' + field
+      const def = defs.find(d => d.key === key)
+      assert.equal(def?.default, initial, key)
+      assert.equal(first.effective[id][field], initial)
+      assert.deepEqual([...def.enum], values)
+      for (const value of values) {
+        assert.ok(def.enumLabels[value].en && def.enumLabels[value]['zh-cn'])
+        const { snapshot } = await write({ key, scope: 'workspace', value })
+        assert.equal(snapshot.effective[id][field], value)
+        assert.equal(snapshot.user[id][field], initial)
+        assert.deepEqual([...snapshot.overrides], [key])
+      }
+      assert.ok(!(await write({ key, scope: 'workspace', value: 'unknown' })).ok)
+      const { snapshot } = await write({ key, scope: 'workspace', clear: true })
+      assert.equal(snapshot.effective[id][field], initial)
+    }
+  }
+  await write({ key: 'wavedrom.width', scope: 'user', value: 'fit' })
+  const { snapshot } = await write({ key: 'tikz.appearance', scope: 'workspace', value: 'dark' })
+  assert.equal(snapshot.effective.wavedrom.appearance, 'editor')
+  assert.equal(snapshot.effective.wavedrom.width, 'fit')
+  assert.equal(snapshot.effective.tikz.appearance, 'dark')
+})
+
 test('两步固定工具链只登记相对安装清单；工具状态变更时刷新，不把机器路径发给编辑器', async () => {
   const { definition } = await register()
   const profiles = new Map()

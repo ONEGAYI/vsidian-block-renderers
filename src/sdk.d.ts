@@ -11,6 +11,7 @@ declare module 'vsidian-addon-sdk' {
     caseInsensitive?: boolean
     modes: readonly Mode[]
     exportFormats: readonly 'svg'[]
+    exportSvg?(code: string, language: string, context?: MountContext): Promise<string>
     usesSource?: true
     mount(container: HTMLElement, code: string, ctx: MountContext): void
     release?(container: HTMLElement): void
@@ -59,6 +60,10 @@ declare module 'vsidian-addon-sdk' {
   }
 
   interface EditorSdk extends PageSdk {
+    readonly themeEnvironment?: {
+      get(): { readonly dark: boolean }
+      onChange(listener: () => void): () => void
+    }
     readonly settingsNavigation?: {
       open(target: Target, toast?: { severity: 'neutral' | 'warning' | 'error'; text: Text }): boolean
     }

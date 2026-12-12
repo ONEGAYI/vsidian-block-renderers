@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { chromium } from 'playwright'
 import { SDK_BRIDGE_REGISTRY_GLOBAL } from '../tools/sdkBridge.mjs'
-import { inspectWave } from './paint.mjs'
+import { displayPaint, inspectWave } from './paint.mjs'
 import { diagnosticSource, documentSource } from './inputSamples.mjs'
 
 const good = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40"><rect width="80" height="12" fill="black"/><text y="30">信号</text></svg>'
@@ -40,14 +40,17 @@ test('TikZ 缺包只导航；同一容器热恢复、损坏回退，不影响 Wa
     }
     const timer = window.setTimeout
     window.setTimeout = (fn, ms, ...args) => timer(fn, ms >= 8000 ? 150 : ms, ...args)
-    window.deliver = async (status, version, portablePreamble, systemPreamble) => {
+    let dark = false, listener
+    window.theme = value => { dark = value; listener?.({ dark }) }
+    window.deliver = async (status, version, portablePreamble, systemPreamble, appearance = 'original', width = 'fit') => {
       accept({ ok: true, result: { revision: revision++, runtime: { status, version }, effective: {
         wavedrom: { enabled: true, aliases: ['wavejson'] },
-        tikz: { enabled: true, aliases: ['tikzjax'], portablePreamble, systemPreamble },
+        tikz: { enabled: true, aliases: ['tikzjax'], portablePreamble, systemPreamble, appearance, width },
       } } })
       await new Promise(resolve => timer(resolve))
     }
     const start = factory({
+      themeEnvironment: { get: () => ({ dark }), onChange(fn) { listener = fn; return () => { listener = null } } },
       locale: { get: () => 'zh-cn' },
       channel: { request: (topic, value) => {
         if (topic === 'renderers.watch') return new Promise(resolve => { accept = resolve })
@@ -65,6 +68,7 @@ test('TikZ 缺包只导航；同一容器热恢复、损坏回退，不影响 Wa
     await deliver('missing')
     await start
     const tikz = providers.get('tikz')
+    window.popup = () => tikz.exportSvg(source, 'tikz')
     const wave = providers.get('wavedrom')
     window.render = text => tikz.mount(document.querySelector('#block'), text, {
       language: 'TikZ', mode: 'live', revealLine(line, e) { window.hit = [line, e.isTrusted]; return true },
@@ -158,4 +162,23 @@ test('TikZ 缺包只导航；同一容器热恢复、损坏回退，不影响 Wa
   assert.equal(await block.locator('*').count(), 0)
   await page.evaluate(code => render(code), source)
   await image.waitFor()
+  await block.evaluate(el => { el.style.width = '130px'; theme(true) })
+  const original = await image.evaluate(displayPaint)
+  assert.ok(original.overflow === 0 && original.width < original.naturalWidth)
+  assert.deepEqual(original.background, [255, 255, 255, 255])
+  await page.evaluate(() => deliver('ready', '0.3.0', '', '', 'editor'))
+  const dark = await image.evaluate(displayPaint)
+  assert.deepEqual(dark.background, [31, 31, 31, 255])
+  assert.match(await page.evaluate(() => tasks.sent.at(-1).source), /\\AtBeginDocument\{.*\\color/)
+  const runs = await page.evaluate(() => tasks.created)
+  await page.evaluate(() => deliver('ready', '0.3.0', '', '', 'editor', 'scroll'))
+  assert.ok((await image.evaluate(displayPaint)).overflow > 100)
+  assert.equal(await page.evaluate(() => tasks.created), runs, '宽度改变不编译')
+  const svg = await page.evaluate(() => popup())
+  assert.equal(svg, await image.evaluate(el => decodeURIComponent(el.src.split(',')[1])))
+  assert.match(svg, /fill="black"/, '显式黑色不改写')
+  await page.evaluate(() => theme(false))
+  assert.deepEqual((await image.evaluate(displayPaint)).background, [255, 255, 255, 255])
+  await page.evaluate(() => { release(); theme(true) })
+  assert.equal(await image.count(), 0)
 })

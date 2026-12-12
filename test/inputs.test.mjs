@@ -2,6 +2,23 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { prepareTikz, inputOrigin, systemDocument } from '../src/tikzInput.mts'
 import { drawings, documentSource } from './inputSamples.mjs'
+import { withTikzAppearance } from '../src/appearance.mts'
+
+test('设置默认笔色的行只算生成行，原始配色不注入声明', () => {
+  for (const sample of [drawings[0].source, documentSource]) {
+    const plain = prepareTikz(sample, '\\def\\Author{Ada}')
+    assert.equal(withTikzAppearance(plain, 'original'), plain)
+    for (const palette of ['dark', 'light']) {
+      const result = withTikzAppearance(plain, palette)
+      assert.deepEqual(inputOrigin(result, 1), { kind: 'generated' })
+      assert.ok(result.source.endsWith('\n' + plain.source))
+      assert.deepEqual(result.origins.slice(1), plain.origins)
+      const sys = systemDocument(result)
+      assert.equal(sys.origins.length, sys.source.split('\n').length)
+      assert.deepEqual(sys.origins.slice(-plain.origins.length), plain.origins)
+    }
+  }
+})
 
 test('系统片段加类、字体和驱动；完整文档只加四行驱动，不覆盖自己的导言和行号', () => {
   for (const sample of [...drawings.map(d => d.source), documentSource]) {

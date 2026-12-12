@@ -19,16 +19,16 @@ async function fixture(t) {
   await page.evaluate(async ({ key, svg, code }) => {
     const [{ factory }] = window[key]
     let deliver, renderer, revision = 0
-    const source = { id: 'original' }
+    const source = { id: 'original' }, popup = { id: 'popup' }
     window.calls = []
     window.opened = []
     window.output = svg
     window.subscriptions = new Set()
-    window.send = async (engine, status = 'missing', portablePreamble = 'PORTABLE', dvisvgm = 'available') => {
+    window.send = async (engine, status = 'missing', portablePreamble = 'PORTABLE', dvisvgm = 'available', appearance = 'original') => {
       deliver({ ok: true, result: {
         revision: revision++, runtime: { status }, tools: { xelatex: 'available', dvisvgm }, toolsRevision: 1,
         effective: { wavedrom: { enabled: false, aliases: [] },
-          tikz: { engine, enabled: true, aliases: [], portablePreamble, systemPreamble: '\\def\\Stamp{system}' } },
+          tikz: { engine, enabled: true, aliases: [], portablePreamble, systemPreamble: '\\def\\Stamp{system}', appearance, width: 'fit' } },
       } })
       await new Promise(resolve => setTimeout(resolve))
     }
@@ -41,12 +41,12 @@ async function fixture(t) {
       renderers: {
         register(spec) { renderer = spec; return { dispose() {} } },
         references: { onDidInvalidate(src, fn) {
-          if (src !== source) throw Error('source')
+          if (src !== source && src !== popup) throw Error('source')
           subscriptions.add(fn)
           return { dispose() { subscriptions.delete(fn) } }
         } },
         execution: { async run(src, job, { event, signal }) {
-          calls.push({ same: src === source, job, trusted: event?.isTrusted, attached: event?.target.isConnected })
+          calls.push({ same: src === source, popup: src === popup, job, trusted: event?.isTrusted, attached: event?.target.isConnected })
           if (!window.allowed && !event) return { status: 'permission-required', tool: 'xelatex', diagnostics: [] }
           if (window.hang) await new Promise(resolve => {
             signal.onabort = () => { window.aborted = true }
@@ -65,11 +65,40 @@ async function fixture(t) {
       revealLine(line, e) { window.hit = [line, e.isTrusted, e.target.isConnected]; return true },
     })
     window.release = () => renderer.release(block)
+    window.take = (text, saved = true) => renderer.exportSvg(text, 'tikz', saved ? { source: popup } : undefined)
     window.usesSource = renderer.usesSource
     mount()
   }, { key: SDK_BRIDGE_REGISTRY_GLOBAL, svg, code: drawings[0].source })
   return { page, block: page.locator('#block'), image: page.locator('#block img[alt="TikZ"]') }
 }
+
+test('系统弹窗不借用挂载授权，完整文档保留原文和显式颜色，撤回时丢弃迟到结果', async t => {
+  const { page } = await fixture(t)
+  await page.evaluate(() => send('system', undefined, undefined, undefined, 'dark'))
+  await assert.rejects(page.evaluate(text => take(text, false), documentSource))
+  const before = await page.evaluate(() => calls.length)
+  await assert.rejects(page.evaluate(text => take(text), documentSource))
+  assert.equal(await page.evaluate(() => calls.length), before + 1)
+  assert.equal(await page.evaluate(() => subscriptions.size), 1)
+  const svg = await page.evaluate(text => { window.allowed = true; return take(text) }, documentSource)
+  const { popup, trusted, job } = await page.evaluate(() => calls.at(-1))
+  assert.ok(popup && trusted === undefined)
+  assert.ok(job.inputs[0].text.endsWith(documentSource.replace(/\r/g, '')))
+  assert.match(job.inputs[0].text, /\\AtBeginDocument\{.*\\color/)
+  assert.match(svg, /#008080/)
+  assert.match(svg, /#1f1f1f/)
+  await page.evaluate(text => {
+    window.hang = true
+    window.pending = take(text).then(() => 'stale', () => 'rejected')
+  }, documentSource)
+  await page.waitForFunction(() => !!window.finish)
+  assert.equal(await page.evaluate(() => {
+    subscriptions.forEach(fn => fn())
+    finish()
+    return pending
+  }), 'rejected')
+  assert.equal(await page.evaluate(() => subscriptions.size), 0)
+})
 
 test('显式切换才请求系统执行，原来源与真实手势直达 V12；未选方案不重绘，撤权收回产物', async t => {
   const { page, block, image } = await fixture(t)
