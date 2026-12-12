@@ -27,7 +27,7 @@ const roots = new Set(Object.keys(metafile.inputs).map(path => path.match(/^node
 for (const root of roots) {
   if (!root) continue
   const { name, version } = JSON.parse(readFileSync(root + '/package.json', 'utf8'))
-  const license = name === 'logidrom' ? 'LICENSE.md' : 'LICENSE'
+  const license = name === 'logidrom' || name === 'json5' ? 'LICENSE.md' : 'LICENSE'
   notices.push(name + ' ' + version + '\n' + readFileSync(root + '/' + license, 'utf8'))
 }
 writeFileSync('dist/THIRD-PARTY-NOTICES.txt', notices.join('\n'))

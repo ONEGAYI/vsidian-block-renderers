@@ -15,6 +15,10 @@ export async function inspectWave(img) {
   const svg = new DOMParser().parseFromString(decodeURIComponent(img.src.split(',')[1]), 'image/svg+xml')
   return {
     labels: Array.from(svg.querySelectorAll('text'), node => node.textContent),
+    opaque: pixels[3] === 255,
+    lines: svg.querySelectorAll('line').length,
+    gates: svg.querySelectorAll('path.gate').length,
+    wires: svg.querySelectorAll('path.wire').length,
     ink,
     scrollable: viewport.scrollWidth > viewport.clientWidth && getComputedStyle(viewport).overflowX === 'auto',
   }
