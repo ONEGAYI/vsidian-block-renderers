@@ -1,0 +1,93 @@
+.br-types {
+  --br-edge: color-mix(in srgb, var(--vscode-editor-foreground) 10%, transparent);
+  --br-rule: var(--vscode-panel-border, var(--br-edge));
+  --br-inset: 20px;
+  padding: 2px var(--br-inset) 8px;
+  border: 1px solid var(--br-edge);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--vscode-editor-foreground) 4%, var(--vscode-editor-background));
+  container-type: inline-size;
+}
+
+.br-types .br-heading {
+  margin: 0 calc(-1 * var(--br-inset));
+  padding: 12px var(--br-inset);
+  font-size: 13px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--br-rule);
+}
+
+.br-tags {
+  display: grid;
+  gap: 8px;
+  padding-block: 12px 8px;
+  font-size: 13px;
+}
+
+.br-list, .br-form, .br-overrides {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.br-title, .br-note {
+  font-size: 12px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.br-alias, .br-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  max-width: 100%;
+  border: 1px solid var(--br-edge);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  border-radius: 6px;
+  padding: 2px 10px;
+  cursor: pointer;
+}
+
+.br-alias {
+  border-radius: 999px;
+}
+
+.br-code {
+  overflow-wrap: anywhere;
+}
+
+.br-alias:hover, .br-button:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.br-input {
+  flex: 1 1 100px;
+  min-width: 0;
+  height: 26px;
+  box-sizing: border-box;
+  font: inherit;
+  padding-inline: 8px;
+  border-radius: 2px;
+  border: 1px solid var(--vscode-input-border, var(--br-edge));
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+}
+
+.br-alias[aria-invalid="true"], .br-input[aria-invalid="true"] {
+  border-color: var(--vscode-errorForeground);
+}
+
+.br-error {
+  color: var(--vscode-errorForeground);
+}
+
+.br-error:empty, .br-overrides:empty {
+  display: none;
+}
+
+@media (max-width: 700px) {
+  .br-types { --br-inset: 12px; }
+}

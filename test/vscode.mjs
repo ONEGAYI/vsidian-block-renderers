@@ -16,7 +16,7 @@ export async function webviewWith(page, text) {
 }
 
 // 使用单独的 profile 和扩展目录。安装与启动均不指向用户的 VS Code 数据。
-export async function launchInstalled(notes) {
+export async function launchInstalled(notes, { theme = 'Default Dark Modern' } = {}) {
   const executablePath = process.env.VSIDIAN_TEST_VSCODE_PATH
   const host = process.env.VSIDIAN_VSIX
   if (!executablePath || !host) throw new Error('Set VSIDIAN_TEST_VSCODE_PATH and VSIDIAN_VSIX')
@@ -29,6 +29,7 @@ export async function launchInstalled(notes) {
   mkdirSync(join(profile, 'User'), { recursive: true })
   for (const [name, text] of Object.entries(notes)) writeFileSync(join(workspace, name), text)
   writeFileSync(join(profile, 'User/settings.json'), JSON.stringify({
+    'workbench.colorTheme': theme,
     'workbench.startupEditor': 'none',
     'workbench.editorAssociations': { '*.md': 'onegayi.vsidian.editor' },
     'workbench.tips.enabled': false, 'extensions.autoUpdate': false,

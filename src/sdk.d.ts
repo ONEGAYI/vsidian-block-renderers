@@ -15,13 +15,53 @@ declare module 'vsidian-addon-sdk' {
     release?(container: HTMLElement): void
   }
 
-  interface EditorSdk {
-    readonly locale?: { get(): string }
-    readonly renderers?: {
-      register(renderer: Renderer): { dispose(): void; updateAliases?(aliases: readonly string[]): boolean }
+  interface RendererHandle {
+    dispose(): void
+    updateAliases?(aliases: readonly string[]): boolean
+  }
+
+  interface PageSdk {
+    readonly channel: {
+      request(topic: string, payload: unknown, opts?: { timeoutMs?: number }): Promise<
+        { ok: true; result: unknown } | { ok: false; reason: 'timeout' | 'rejected' | 'released' }
+      >
+    }
+    readonly locale?: {
+      get(): string
+      onChange(listener: () => void): () => void
     }
     onDispose(callback: () => void): void
   }
 
-  export function defineAddonPage(addonId: string, factory: (sdk: EditorSdk) => void): void
+  interface EditorSdk extends PageSdk {
+    readonly renderers?: {
+      register(renderer: Renderer): RendererHandle
+    }
+  }
+
+  type Text = string | { en: string; 'zh-cn': string }
+  interface Expandable {
+    label: Text
+    status: { tone: 'neutral' | 'ready' | 'warning'; text: Text }
+    toggle: { checked: boolean; label: Text; onChange(checked: boolean): void }
+  }
+  interface Target { kind: 'def' | 'group'; key: string }
+  interface SettingsSdk extends PageSdk {
+    mountRoot(): HTMLElement | null
+    readonly settingsContext?: {
+      scopeState(): { scope: 'user' | 'workspace'; hasWorkspace: boolean }
+      onScopeChange(listener: () => void): () => void
+      onLocateTarget(listener: (target: Target | null) => void): () => void
+      revealTarget?(target: Target, element: HTMLElement): boolean
+    }
+    readonly settingsControls?: {
+      expandable(options: Expandable): {
+        element: HTMLDetailsElement
+        content: HTMLElement
+        update(options: Expandable): void
+      }
+      resource(options: { kind: 'bundled'; label: Text }): { element: HTMLElement }
+    }
+  }
+  export function defineAddonPage<S extends PageSdk = EditorSdk>(addonId: string, factory: (sdk: S) => void): void
 }
