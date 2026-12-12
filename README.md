@@ -1,6 +1,6 @@
 # Vsidian Block Renderers
 
-在 [Vsidian](https://github.com/ONEGAYI/vsidian) 里用 Markdown 围栏画图。当前开发版已接入 **WaveDrom 时序图**，无需另装绘图工具，源码不发往在线服务。
+在 [Vsidian](https://github.com/ONEGAYI/vsidian) 里用 Markdown 围栏画 [时序图](examples/wavedrom/timing.md)、[寄存器位域图](examples/wavedrom/register.md)和[逻辑电路图](examples/wavedrom/logic.md)。WaveDrom 随包可用，不把源码发往在线服务。
 
 打开[时序图样例](examples/wavedrom/timing.md)，或把以下内容贴入笔记：
 
@@ -10,7 +10,9 @@
 
 在实时预览中悬停图形，点「编辑源码」。把 `B` 改成 `C`，离开围栏即可看到新波形。阅读、嵌入和悬停引用也能显示图形。在「Vsidian 设置 → 附加组件」停用本组件可恢复普通代码块。
 
-**开发版 0.1.0**：使用随包的 WaveDrom 3.11.1，当前接收严格 JSON。`wavedrom` 和别名 `wavejson` 均忽略大小写，别名需要含 V10 的本体开发版。宽松数据、寄存器、逻辑电路和 TikZ 分后续任务接入。扩展 ID 为 `ONEGAYI.vsidian-block-renderers`，尚未正式发布。
+每块选择一种数据：时序图用 `signal`，寄存器用 `reg`，逻辑电路用 `assign`。两种围栏标识 `wavedrom` 和 `wavejson` 都接受严格 JSON 和 JSON5（单引号、无引号键名、注释、尾逗号）。函数、调用和表达式不会执行，出错的块保留源码。
+
+**开发版 0.1.0**：随包提供 WaveDrom 3.11.1。围栏标识忽略大小写，别名需要含 V10 的本体开发版。扩展 ID 为 `ONEGAYI.vsidian-block-renderers`，尚未正式发布。
 
 ## 本地构建
 
@@ -22,7 +24,7 @@ npm test
 npm run package
 ```
 
-产物为 `dist/block-renderers.vsix`。先安装匹配的 Vsidian，再安装组件；隔离实装测试见 [R02 复验与结果](docs/research/r02.md)。
+产物为 `dist/block-renderers.vsix`。先安装匹配的 Vsidian，再安装组件；隔离实装测试见 [R02 编辑与引用](docs/research/r02.md)和 [R03 三类图与错误隔离](docs/research/r03.md)。
 
 ## 换一个围栏标识
 
