@@ -191,6 +191,20 @@ test('系统失败只定位 XeLaTeX 明确指向 main.tex 的正文，保留各�
     [before + 1, undefined, 1])
 })
 
+test('系统 SVG 不按本地 ID 的前缀误杀；轮廓与剪裁引用统一改名且仍可绘制', async t => {
+  const { page, image } = await fixture(t)
+  const raw = svg.replaceAll('g3-1', 'VsidianRuntime')
+    .replace('</defs>', '<clipPath id="mask"><rect width="40" height="30"/></clipPath></defs>')
+    .replace('<use ', '<use clip-path="url(#mask)" ')
+    .replace('</svg>', '<g id="vsidian-run-123"/><g id="VsdRenderbeefface"/></svg>')
+  await page.evaluate(value => { window.allowed = true; window.output = value; return send('system') }, raw)
+  assert.ok((await image.evaluate(inspectWave)).ink > 100)
+  const body = await page.evaluate(text => take(text), documentSource)
+  assert.doesNotMatch(body, /VsidianRuntime|vsidian-run-123|VsdRenderbeefface|mask/)
+  assert.match(body, /<path id="([\w.-]+)".*xlink:href="#\1"/)
+  assert.match(body, /<clipPath id="([\w.-]+)".*clip-path="url\(#\1\)"/)
+})
+
 test('系统 SVG 只接受静态自包含轮廓；无来源、受限、拒绝和缺失产物分别保留源码', async t => {
   const { page, block, image } = await fixture(t)
   await page.evaluate(() => { window.allowed = true; return send('system') })
@@ -215,7 +229,9 @@ test('系统 SVG 只接受静态自包含轮廓；无来源、受限、拒绝和
   }
   for (const raw of ['<script/>', '<image href="file:///secret.png"/>', '<g onload="x()"/>',
     '<path style="display:none"/>', '<text>VsdRender0132</text>', '<use href="#missing"/>',
-    '<g id="VsdRenderbeefface"/>', '<g id="vsidian-run-123"/>', '<g id="VsidianRunbeef"/>',
+    '<g id="file:///tmp/path"/>', '<g id="C:\\tmp\\file"/>', '<g id="../private"/>',
+    '<g id="g3-1"/>', '<path fill="url(#g3-1)"/>', '<g clip-path="url(#missing)"/>',
+    '<g href="url(#g3-1)"/>',
     '<use xlink:href="https://example.org/path"/>',
     '<image href="data:image/svg+xml;base64,AA=="/>', '<image href="data:image/png;base64,AA=="/>',
     '<?xml-stylesheet href="file:///x.css"?>', '<foreignObject/>', '<g fill="url(file:///x)"/>']) {

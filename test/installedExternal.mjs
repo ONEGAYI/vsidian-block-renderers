@@ -26,10 +26,12 @@ function notes(root) {
   if (singleFile) {
     const data = join(root, '../data')
     mkdirSync(data)
+    const document = block.replace('\\end{document}', '\\end{document}\n\\input{../unused.tex}')
+    const fragment = label.replace('../data/key.png', join(data, 'key.png').replaceAll('\\', '/'))
     return {
-      'external-data.md': '# External\n\n' + block,
+      'external-data.md': '# External\n\n' + document,
       'points.csv': points, '../data/key.png': key,
-      '../data/label.tex': label.replace('../data/key.png', join(data, 'key.png').replaceAll('\\', '/')),
+      '../data/label.tex': fragment + '\n\\endinput\n\\includegraphics{../ignored.png}',
     }
   }
   for (const folder of ['A', 'B', 'data']) mkdirSync(join(root, folder))
