@@ -106,6 +106,32 @@ export function showFailure(container: HTMLElement, ctx: MountContext, code: str
     } else labels.set(container, body, log)
     details.append(summary, body)
     panel.append(details)
+
+    const feedback = document.createElement('span')
+    feedback.setAttribute('role', 'status')
+    const copied = document.createElement('span')
+    const failed = document.createElement('span')
+    failed.style.color = 'var(--vscode-errorForeground)'
+    labels.set(container, copied, zh => zh ? '已复制' : 'Copied')
+    labels.set(container, failed, zh => zh ? '复制失败' : 'Copy failed')
+    let copying = false
+    let reset: number | undefined
+    action(zh => zh ? '复制日志' : 'Copy log', async () => {
+      if (copying) return
+      copying = true
+      window.clearTimeout(reset)
+      feedback.replaceChildren()
+      try {
+        // 包括折叠、滚出视口和被高亮拆开的文字，按当前语言原样复制。
+        await navigator.clipboard.writeText(body.textContent ?? '')
+        feedback.append(copied)
+      } catch {
+        feedback.append(failed)
+      }
+      copying = false
+      reset = window.setTimeout(() => feedback.replaceChildren(), 1800)
+    })
+    actions.append(feedback)
   }
   container.replaceChildren(panel)
 }

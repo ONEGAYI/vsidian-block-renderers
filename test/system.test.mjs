@@ -179,8 +179,9 @@ test('系统失败只定位 XeLaTeX 明确指向 main.tex 的正文，保留各�
     ] }
     mount(code)
   }, { code: diagnosticSource, text, tool })
-  await fail('This is XeTeX\r\n' + '(library)\r\n'.repeat(35) +
-    './main.tex:13: Undefined control sequence.\r\nl.13 \\draww')
+  const stdout = 'This is XeTeX\r\n' + '(library)\r\n'.repeat(35) +
+    './main.tex:13: Undefined control sequence.\r\nl.13 \\draww'
+  await fail(stdout)
   assert.equal(await block.locator('pre').textContent(), diagnosticSource)
   assert.match(await block.innerText(), /Line 3\b/)
   assert.match(await block.innerText(), /Undefined control sequence/)
@@ -190,6 +191,19 @@ test('系统失败只定位 XeLaTeX 明确指向 main.tex 的正文，保留各�
   await page.waitForFunction(errorInView)
   await page.evaluate(() => language('zh-cn'))
   assert.match(await block.innerText(), /TikZ 绘制失败：Undefined control sequence\..*第 3 行[\s\S]*详细日志[\s\S]*XeTeX/)
+  const log = block.locator('details[open] > div')
+  const top = await log.evaluate(el => el.scrollTop)
+  assert.ok(top > 0)
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { async writeText(text) { window.copied = text } } })
+  })
+  const copy = block.getByRole('button', { name: '复制日志', exact: true })
+  assert.ok(await copy.isVisible())
+  await copy.click()
+  assert.equal(await page.evaluate(() => window.copied),
+    'error\nxelatex (1)\n' + stdout + '\n<img onerror="alert(1)"> stderr')
+  assert.equal(await log.evaluate(el => el.scrollTop), top)
+  assert.equal(await block.getByRole('status').innerText(), '已复制')
   assert.equal(await page.evaluate(() => calls.length), 2)
   await page.evaluate(() => language('en'))
   assert.equal(await block.locator('img').count(), 0)

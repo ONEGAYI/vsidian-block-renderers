@@ -147,6 +147,31 @@ async function verifyRecovery() {
   await shot('restored')
 }
 
+// 只在 launchInstalled 已核验的独立窗口站操作剪贴板，不触碰交互桌面。
+async function verifyCopy(index, expected) {
+  assert.ok(process.env.VSIDIAN_INSTALLED_STATION && !/^winsta0$/i.test(process.env.VSIDIAN_INSTALLED_STATION))
+  const copy = button(editor, 'Copy log').nth(index)
+  const [left, right] = await Promise.all([button(editor, 'Render again').nth(index).boundingBox(), copy.boundingBox()])
+  assert.ok(left.x + left.width <= right.x && Math.abs(left.y - right.y) < 1, '复制日志应紧跟重新渲染')
+  await copy.click()
+  await text(editor, 'Copied').first().waitFor()
+  const field = await editor.evaluateHandle(() => {
+    const sink = document.createElement('textarea')
+    document.body.append(sink)
+    sink.focus({ preventScroll: true })
+    return sink
+  })
+  try {
+    await page.keyboard.press('Control+v')
+    const pasted = await field.evaluate(el => el.value)
+    assert.equal(pasted, expected.replaceAll('\r\n', '\n'))
+    console.log('Pasted log:', index, pasted.length, 'characters')
+  } finally {
+    await field.evaluate(el => el.remove())
+    await field.dispose()
+  }
+}
+
 async function verifyDiagnostics() {
   const waves = editor.locator('img[alt="WaveDrom"]:visible')
   const figures = editor.locator('img[alt="TikZ"]:visible')
@@ -179,6 +204,11 @@ async function verifyDiagnostics() {
     assert.match(log.value, expected)
     console.log('Log:', log.height, log.value.split('\n').filter(line => expected.test(line)))
     await shot('log-' + i)
+    if (process.platform === 'win32') {
+      await verifyCopy(i, log.value)
+      assert.ok(await logs.nth(i).evaluate(el => el.parentElement.open))
+      if (i) await editor.waitForFunction(errorInView)
+    }
     await button(editor, 'Render again').nth(i).click()
     await logs.nth(1).waitFor({ timeout: 45000 })
     assert.ok(await logs.nth(i).evaluate(el => !el.parentElement.open))

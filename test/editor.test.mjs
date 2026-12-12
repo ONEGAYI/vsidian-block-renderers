@@ -247,6 +247,36 @@ test('WaveDrom 显示原始数据和可展开的解析错误，只用当前实�
   verifyPaint(examples[0], await block.locator('img').evaluate(inspectWave))
 })
 
+test('阅读模式可直接复制折叠的 WaveDrom 日志，拒绝后能重试，窄栏内按钮并排', async t => {
+  const { page, block, mount } = await openWave(t)
+  await block.evaluate(el => {
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      async writeText(value) {
+        if (!window.allowCopy) throw new Error('denied')
+        window.copied = value
+      },
+    } })
+    renderer.mount(el, '{reg: []}', { mode: 'reading', language: 'wavedrom' })
+  })
+  const copy = block.getByRole('button', { name: '复制日志', exact: true })
+  const render = block.getByRole('button', { name: '重新渲染' })
+  assert.ok(await copy.isVisible(), '收起时也能直接复制')
+  const [a, b] = await Promise.all([render.boundingBox(), copy.boundingBox()])
+  assert.ok(a.x + a.width <= b.x && a.y < b.y + b.height && b.y < a.y + a.height)
+  await copy.click()
+  assert.equal(await block.getByRole('status').innerText(), '复制失败')
+  assert.equal(await block.locator('details[open]').count(), 0)
+  await page.evaluate(() => { language('en'); window.allowCopy = true })
+  const retry = block.getByRole('button', { name: 'Copy log', exact: true })
+  await retry.press('Enter')
+  assert.equal(await block.getByRole('status').innerText(), 'Copied')
+  assert.equal(await page.evaluate(() => window.copied), 'TypeError: diagram')
+  assert.equal(await block.locator('details[open]').count(), 0)
+  assert.equal(await block.evaluate(el => el.scrollWidth), 240)
+  await mount(timing)
+  assert.equal(await retry.count(), 0)
+})
+
 test('仅处理一种图；无效参数、异常规模、伪造长度不能进入绘图循环', async t => {
   const { block, mount } = await openWave(t)
   for (const bad of [
