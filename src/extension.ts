@@ -1,7 +1,8 @@
 import * as vscode from 'vscode'
 import { observe, readEngine, type Reader } from './runtime'
 import { migration, type Migration, type Storage } from './migration'
-import { ids, maxAliases, maxLength, maxPreamble, preambles, resolveAliases, types,
+import { observeTools, type ToolManager } from './tools'
+import { engines, ids, maxAliases, maxLength, maxPreamble, preambles, resolveAliases, types,
   type Preamble, type Preferences, type Scope, type Snapshot, type Type } from './renderers'
 
 interface Settings {
@@ -21,10 +22,11 @@ interface Setup {
   settings: Settings
   channel: { handle(topic: string, handler: (data: unknown) => unknown): void }
   runtimeResources?: Migration
+  tools?: ToolManager
   storage: Storage
 }
 
-// 开发期仅声明当前消费的公开宿主契约（ONEGAYI/vsidian@e8f66d08）。
+// 开发期仅声明当前消费的公开宿主契约（ONEGAYI/vsidian@664f34f1）。
 interface Vsidian {
   registerAddon(owner: { id: string }, definition: {
     setup(context: Setup): void
@@ -52,12 +54,15 @@ function preferences(values: Record<string, unknown> = {}): Preferences {
     return typeof text === 'string' && text.length <= maxPreamble ? text : ''
   }
   return {
-    tikz: { ...read('tikz'), portablePreamble: preamble('portablePreamble'), systemPreamble: preamble('systemPreamble') },
+    tikz: {
+      ...read('tikz'), engine: values['tikz.engine'] === 'system' ? 'system' : 'portable',
+      portablePreamble: preamble('portablePreamble'), systemPreamble: preamble('systemPreamble'),
+    },
     wavedrom: read('wavedrom'),
   }
 }
 
-function setup({ settings, channel, runtimeResources, storage }: Setup) {
+function setup({ settings, channel, runtimeResources, storage, tools }: Setup) {
   const switchesAndAliases = ids.flatMap(group => {
     const { name, alias } = types[group]
     return [
@@ -68,7 +73,12 @@ function setup({ settings, channel, runtimeResources, storage }: Setup) {
       },
     ]
   })
-  const definitions = [...switchesAndAliases, ...preambles.map(field => ({
+  const definitions = [...switchesAndAliases, {
+    group: 'tikz' as const, key: 'tikz.engine', title: 'TikZ 渲染引擎 · Engine', type: 'string',
+    default: 'portable', enum: engines, enumLabels: {
+      portable: { en: 'Portable (WASM)', 'zh-cn': '便携引擎（WASM）' }, system: { en: 'System LaTeX', 'zh-cn': '系统 LaTeX' },
+    },
+  }, ...preambles.map(field => ({
     group: 'tikz' as const, key: 'tikz.' + field, type: 'string', default: '', multiline: true, maxLength: maxPreamble,
     title: field === 'portablePreamble' ? '便携导言区 · Portable preamble' : '系统导言区 · System LaTeX preamble',
   }))]
@@ -77,10 +87,12 @@ function setup({ settings, channel, runtimeResources, storage }: Setup) {
 
   let revision = 0
   let runtime: Snapshot['runtime']
+  let states: Snapshot['tools']
+  let toolsRevision = 0
   function snapshot(): Snapshot {
     const { values, userValues, sources } = settings.get()
     return {
-      revision, runtime, user: preferences(userValues), effective: preferences(values),
+      revision, runtime, tools: states, toolsRevision, user: preferences(userValues), effective: preferences(values),
       overrides: Object.keys(sources).filter(key => sources[key] === 'workspace'),
     }
   }
@@ -93,6 +105,11 @@ function setup({ settings, channel, runtimeResources, storage }: Setup) {
     for (const finish of waiting) finish()
   }
   settings.onChanged(changed)
+  if (tools) observeTools(tools, value => {
+    states = value
+    toolsRevision++
+    changed()
+  })
   if (runtimeResources) {
     const registered = observe(runtimeResources, value => {
       runtime = value
@@ -131,6 +148,8 @@ function setup({ settings, channel, runtimeResources, storage }: Setup) {
       })
       if (errors.some(Boolean)) return { ok: false }
       next = aliases
+    } else if (def.key === 'tikz.engine') {
+      if (!engines.some(engine => engine === value)) return { ok: false }
     } else if (def.type === 'string') {
       if (typeof value !== 'string' || value.length > maxPreamble) return { ok: false }
     } else if (typeof value !== 'boolean') return { ok: false }

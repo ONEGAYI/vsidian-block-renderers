@@ -1,6 +1,32 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { prepareTikz, inputOrigin } from '../src/tikzInput.mts'
+import { prepareTikz, inputOrigin, systemDocument } from '../src/tikzInput.mts'
+import { drawings, documentSource } from './inputSamples.mjs'
+
+test('系统片段加类、字体和驱动；完整文档只加四行驱动，不覆盖自己的导言和行号', () => {
+  for (const sample of [...drawings.map(d => d.source), documentSource]) {
+    const input = systemDocument(prepareTikz(sample, '\\def\\Stamp{123}'))
+    assert.ok(input.source.startsWith('\\def\\pgfsysdriver{pgfsys-dvisvgm.def}\n'))
+    assert.match(input.source, /dvisvgm:img/)
+    for (const token of ['\\documentclass', '\\begin{document}', '\\begin{tikzpicture}']) {
+      assert.equal(input.source.split(token).length, 2, sample)
+    }
+    const text = input.source.split('\n')
+    assert.equal(text.length, input.origins.length)
+    for (const [index, line] of text.entries()) {
+      const origin = inputOrigin(input, index + 1)
+      if (origin.kind === 'block') assert.equal(line, sample.replace(/\r/g, '').split('\n')[origin.line - 1])
+      if (index < 4) assert.equal(origin.kind, 'generated')
+    }
+    if (sample === documentSource) {
+      assert.equal(text.slice(4).join('\n'), documentSource.replace(/\r/g, ''))
+      assert.deepEqual(inputOrigin(input, 5), { kind: 'block', line: 1 })
+    } else {
+      assert.ok(input.source.includes('FandolSong-Regular.otf'))
+      assert.deepEqual(inputOrigin(input, text.indexOf('\\def\\Stamp{123}') + 1), { kind: 'settings', line: 1 })
+    }
+  }
+})
 
 test('自动包裹裸指令，不重复包裹带参数的绘图环境或文档', () => {
   const draw = '\\draw (0,0) circle (1cm);'

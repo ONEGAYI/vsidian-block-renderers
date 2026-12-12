@@ -8,7 +8,7 @@ import { SDK_BRIDGE_REGISTRY_GLOBAL } from '../tools/sdkBridge.mjs'
 import { csp, editor, origin } from '../probes/portable/probe.mjs'
 import { register } from './register.mjs'
 import { inspectWave } from './paint.mjs'
-import { drawings, documentSource } from './inputSamples.mjs'
+import { drawings, documentSource, specialist } from './inputSamples.mjs'
 
 const dir = process.env.TIKZ_PACKAGE_DIR
 assert.ok(dir, 'Set TIKZ_PACKAGE_DIR to the tikz/ folder containing 0.4.0/ and 0.3.0/')
@@ -79,7 +79,7 @@ try {
     assert.ok(paint.ink > 1000 && paint.labels.includes('采样幅度') && paint.labels.includes('信号输出'))
     console.log(version, Object.keys(engine.assets.files).length, Object.keys(engine.fonts).length, paint)
     await page.screenshot({ path: 'out/runtime-' + version + '.jpg', quality: 80 })
-    for (const { name, source, paths, labels, math } of drawings) {
+    for (const { name, source, paths, labels, math } of [...drawings, ...specialist]) {
       await page.evaluate(value => draw(value), source)
       await page.locator('#target img, #target pre').waitFor({ timeout: 15000 })
       assert.ok(await image.count(), name + ': ' + await page.locator('body').innerText())
@@ -93,6 +93,10 @@ try {
       if (paths) assert.ok(details.paths >= paths, name)
       if (math) assert.equal(details.fonts, 1, name)
       if (labels) for (const label of labels) assert.ok(result.labels.join('').includes(label), name + ': ' + label)
+      if (name === 'circuitikz' || name === 'pgfplots') {
+        assert.ok(details.paths >= 5 && result.ink > 500)
+        await page.setViewportSize({ width: 540, height: 320 })
+      }
       await page.screenshot({ path: 'out/' + name + '-' + version + '.jpg', quality: 80 })
     }
     await page.evaluate(value => draw(value), documentSource)

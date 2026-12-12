@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict'
+import { realpathSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { documentSource, drawings, preamble, specialist } from './inputSamples.mjs'
+import { inspectWave } from './paint.mjs'
+import { launchInstalled, webviewWith } from './vscode.mjs'
+
+// 必须预先指定可执行文件的可信目录；自动识别到别的安装时不批准执行。
+const bin = process.env.TEXLIVE_BIN
+assert.ok(bin, 'Set TEXLIVE_BIN to the trusted TeX Live 2025 binary folder')
+const file = name => join(bin, name + (process.platform === 'win32' ? '.exe' : ''))
+const normalized = path => process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path)
+const once = process.argv.includes('--once')
+const full = { name: 'full', source: documentSource }
+const samples = once || process.argv.includes('--pair') ? [drawings[0], full] : [...drawings, full, ...specialist]
+const fence = sample => ['```tikz', sample.source, '```'].join('\n')
+const note = ['# Drawings', ...samples.map(fence), 'End'].join('\n\n')
+const { app, page, dir } = await launchInstalled({ 'drawings.md': note }, { customDialogs: true })
+const watchdog = setTimeout(() => { console.error('Profile timeout'); process.exit(1) }, 180000)
+const shot = name => page.screenshot({ path: join(dir, name + '.jpg'), type: 'jpeg', quality: 74, scale: 'css' })
+const button = (parent, name) => parent.getByRole('button', { name, exact: true })
+const text = (parent, name) => parent.getByText(name, { exact: true })
+let editor, settings
+try {
+  const window = await app.browserWindow(page)
+  await window.evaluate(win => { win.unmaximize(); win.setSize(1340, 1340) })
+  await page.locator('[aria-label*="Vsidian"]').first().waitFor()
+  await page.keyboard.press('F7')
+  editor = await webviewWith(page, 'Drawings')
+  const allow = button(editor, 'Allow execution')
+  const images = editor.locator('img[alt="TikZ"]:visible')
+  await button(editor, 'Go to system LaTeX settings').first().click()
+  settings = await webviewWith(page, 'Renderer types')
+  const system = settings.getByRole('radio', { name: 'System LaTeX', exact: true })
+  const summary = settings.locator('.br-types summary').first()
+  assert.ok(await settings.getByRole('radio', { name: 'Portable (WASM)' }).isChecked())
+  assert.match(await summary.innerText(), /Missing TikZ runtime/)
+  const programs = settings.locator('.br-engine').last()
+  await programs.scrollIntoViewIfNeeded()
+  await shot('portable')
+  await system.check()
+  await text(summary, 'Configure the XeLaTeX path.').waitFor()
+  await shot('system')
+  const noteTab = page.getByRole('tab').filter({ hasText: 'drawings.md' })
+  await noteTab.click()
+  const open = button(editor, 'Go to system LaTeX settings').first()
+  await text(editor, 'Configure the XeLaTeX path.').first().waitFor()
+  assert.equal(await allow.count(), 0)
+  await open.click()
+  settings = await webviewWith(page, 'Renderer types')
+  const tools = settings.locator('.br-engine').last()
+  await tools.waitFor()
+  console.log('Located:', await tools.innerText())
+  await shot('located')
+
+  for (const [index, name] of ['xelatex', 'dvisvgm'].entries()) {
+    const configure = button(tools, 'Configure').nth(index)
+    const field = settings.getByRole('textbox', { name: new RegExp('Full path to ' + name, 'i') })
+    await configure.click()
+    await field.fill('draft')
+    await button(settings, 'Auto-detect').click()
+    await settings.getByText(/Path filled in\. Save to apply it\./).waitFor()
+    const candidate = await field.inputValue()
+    assert.equal(normalized(candidate), normalized(file(name)))
+    await shot(name + '-detected')
+    await button(settings, 'Restore').click()
+    assert.equal(await field.inputValue(), 'draft')
+    await button(settings, 'Cancel').click()
+    await configure.click()
+    assert.equal(await field.inputValue(), '')
+    if (index === 0) await button(settings, 'Auto-detect').click()
+    else await field.fill(file(name))
+    if (!index) await settings.getByText(/Path filled in\. Save to apply it\./).waitFor()
+    await button(settings, 'Save').click()
+    await text(tools, 'Path verified').nth(index).waitFor()
+    await button(tools, 'Check again').nth(index).click()
+    await configure.click()
+    const saved = await field.inputValue()
+    assert.equal(normalized(saved), normalized(file(name)))
+    await field.fill('not-saved')
+    await button(settings, 'Cancel').click()
+    await configure.click()
+    assert.equal(await field.inputValue(), saved)
+    await button(settings, 'Cancel').click()
+    console.log('Verified:', saved)
+  }
+  await text(settings, 'System LaTeX · Paths verified').waitFor()
+  assert.equal(await button(tools, 'Open folder').count(), 2)
+  assert.equal(await button(tools, 'Remove').count(), 0)
+  for (const [label, value] of [['Portable preamble', '\\PortableOnly'],
+    ['System LaTeX preamble', preamble('系统线路')]]) {
+    await text(settings, label).click()
+    await settings.getByRole('textbox', { name: label, exact: true }).fill(value)
+    await button(settings, label === 'Portable preamble' ? 'Save portable preamble' : 'Save system LaTeX preamble').click()
+    await text(settings, 'Saved.').last().waitFor()
+    await text(settings, label).click()
+  }
+  await tools.scrollIntoViewIfNeeded()
+  await shot('verified')
+  await noteTab.click()
+  await allow.first().waitFor()
+  assert.equal(await images.count(), 0)
+  await shot('pending')
+
+  async function answer(tool, choice) {
+    await page.getByText(new RegExp('to run ' + tool + '\\?', 'i')).waitFor()
+    const content = await page.locator('body').innerText()
+    assert.equal(normalized(content.match(/Source note: ([^\r\n]+)/)[1]), normalized(join(dir, 'notes', 'drawings.md')))
+    assert.equal(normalized(content.match(/Configured path: ([^\r\n]+)/)[1]), normalized(file(tool)))
+    assert.equal(normalized(content.match(/Actual program: ([^\r\n]+)/)[1]), normalized(realpathSync(file(tool))))
+    await shot(tool + '-permission')
+    console.log('Confirming', tool, choice)
+    await button(page, choice).click()
+  }
+  await allow.first().click()
+  await answer('xelatex', 'Cancel')
+  await text(editor, 'Execution was not approved.').waitFor()
+  assert.equal(await images.count(), 0)
+  await allow.first().click()
+  for (const name of ['xelatex', 'dvisvgm']) await answer(name, once ? 'Allow once' : 'This note only')
+  await images.first().waitFor({ timeout: 40000 })
+  if (once) assert.equal(await allow.count(), 1)
+  else await images.nth(samples.length - 1).waitFor({ timeout: 90000 })
+  for (const [index, sample] of (once ? samples.slice(0, 1) : samples).entries()) {
+    const image = images.nth(index)
+    const result = await image.evaluate(inspectWave)
+    const details = await image.evaluate(el => {
+      const raw = decodeURIComponent(el.src.split(',')[1])
+      const doc = new DOMParser().parseFromString(raw, 'image/svg+xml')
+      return {
+        paths: doc.querySelectorAll('path').length, uses: doc.querySelectorAll('use').length,
+        colors: [...new Set([...doc.querySelectorAll('[stroke]')].map(e => e.getAttribute('stroke')))],
+        privatePath: /VsdRender|VsidianRun|vsidian-run-|file:\/\/|\b[A-Z]:[\\/]/i.test(raw),
+      }
+    })
+    console.log(sample.name, result.ink, details)
+    assert.ok(result.ink > 80 && !details.privatePath)
+    if (sample.math || sample.labels) assert.ok(details.uses >= 4)
+    if (sample.name === 'circuitikz') {
+      assert.ok(details.colors.some(c => /^#(?:00f|0000ff)$/i.test(c)) && details.colors.some(c => /^#(?:f00|ff0000)$/i.test(c)))
+    }
+    if (sample.name === 'pgfplots') assert.ok(details.colors.includes('#008080') && details.uses >= 11)
+  }
+  await shot('rendered')
+  if (!once) {
+    await images.last().scrollIntoViewIfNeeded()
+    await shot('rendered-tail')
+  }
+} catch (error) {
+  console.error(error)
+  await shot('failure')
+  console.log('Main:', (await page.locator('body').innerText()).slice(-1400))
+  for (const view of [settings, editor]) {
+    if (view && !view.isDetached()) console.log('View:', (await view.locator('body').innerText()).slice(-2400))
+  }
+  throw error
+} finally {
+  await app.close()
+  clearTimeout(watchdog)
+}

@@ -104,6 +104,66 @@ test('停用期仍可读写设置，实时分发有效值，不用用户默认�
   const revert = await write({ scope: 'workspace', key, clear: true })
   assert.equal(revert.snapshot.effective.tikz.portablePreamble, preset)
   assert.equal(revert.snapshot.user.tikz.systemPreamble, '')
+  const choice = 'tikz.engine'
+  assert.equal(defaults[choice], 'portable')
+  assert.equal(inherited.effective.tikz.engine, 'portable')
+  for (const key of ['tikz.xelatex', 'tikz.dvisvgm', choice]) {
+    assert.ok(!(await write({ key, scope: 'workspace', value: '/tmp/xelatex' })).ok)
+  }
+  const system = await write({ key: choice, scope: 'workspace', value: 'system' })
+  assert.equal(system.snapshot.user.tikz.engine, 'portable')
+  assert.equal(system.snapshot.effective.tikz.engine, 'system')
+  assert.equal(system.snapshot.effective.tikz.portablePreamble, preset)
+  assert.equal(system.snapshot.effective.tikz.systemPreamble, 'system')
+  assert.equal((await write({ key: choice, scope: 'workspace', clear: true })).snapshot.effective.tikz.engine, 'portable')
+})
+
+test('两步固定工具链只登记相对安装清单；工具状态变更时刷新，不把机器路径发给编辑器', async () => {
+  const { definition } = await register()
+  const profiles = new Map()
+  const topics = new Map()
+  let update
+  definition.setup({
+    channel: { handle(topic, handle) { topics.set(topic, handle) } },
+    settings: {
+      registerDefinitions(defs) {
+        assert.deepEqual(Array.from(defs.find(d => d.key === 'tikz.engine').enum), ['portable', 'system'])
+      },
+      registerPage() {}, get: () => ({ values: {}, sources: {} }), onChanged() {},
+    },
+    tools: {
+      register(tool, profile) { profiles.set(tool, profile); return true },
+      async check(tool) { return { tool, status: 'unconfigured' } },
+      onChanged(fn) { update = fn },
+    },
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual([...profiles.keys()], ['xelatex', 'dvisvgm'])
+  for (const { runtime, runtimePaths, windowsRuntimeAlias } of profiles.values()) {
+    assert.equal(windowsRuntimeAlias, true)
+    assert.deepEqual([...runtimePaths.TEXMFCNF], ['.', 'texmf-dist/web2c'])
+    assert.deepEqual([...runtimePaths.TEXMFROOT], ['.'])
+    assert.ok(runtime.every(file => /^(\.\.\/\.\.\/texmf[-./]|[\w-]+\.dll$)/.test(file)), '仅安装文件')
+    assert.equal(runtime.length, new Set(runtime).size)
+  }
+  const compiler = profiles.get('xelatex')
+  for (const file of ['pgfsys-dvisvgm.def', 'pgfsys-common-svg.def', 'FandolSong-Regular.otf',
+    'tikzlibrarypositioning.code.tex', 'circuitikz.sty', 'pgfplots.sty', 'amsmath.sty']) {
+    assert.ok(compiler.runtime.some(path => path.endsWith('/' + file)), file)
+  }
+  assert.deepEqual([...compiler.args], ['-no-pdf', '-no-shell-escape', '-no-parse-first-line', '-no-mktex=tex',
+    '-no-mktex=tfm', '-interaction=nonstopmode', '-halt-on-error', '-file-line-error', '-recorder', 'main.tex'])
+  assert.deepEqual([...profiles.get('dvisvgm').args], ['--no-fonts', '--no-mktexmf', '--embed-bitmaps',
+    '--page=1', '--cache=none', '--no-specials=ps', '--output=out.svg', 'main.xdv'])
+  const watch = topics.get('renderers.watch')
+  const first = await watch(null)
+  assert.deepEqual({ ...first.tools }, { xelatex: 'unconfigured', dvisvgm: 'unconfigured' })
+  const changed = watch(first.revision)
+  update({ tool: 'dvisvgm', status: 'available', path: '/secret/dvisvgm' })
+  const current = await changed
+  assert.equal(current.tools.dvisvgm, 'available')
+  assert.deepEqual({ ...first.tools }, { xelatex: 'unconfigured', dvisvgm: 'unconfigured' })
+  assert.doesNotMatch(JSON.stringify(current), /secret/)
 })
 
 async function resources(manager, storage) {

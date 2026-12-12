@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { inspectWave } from './paint.mjs'
 import { launchInstalled, webviewWith } from './vscode.mjs'
@@ -7,8 +8,19 @@ const block = (lang, name) => ['```' + lang, JSON.stringify({ signal: [{ name, w
 const note = ['# Demo', block('WaVeJsOn', 'original'), block('cLoCk', 'custom'), block('JSON', 'json')].join('\n\n')
 const light = process.argv.includes('--light')
 const theme = light ? 'Default Light Modern' : 'Default Dark Modern'
-const { app, page, dir } = await launchInstalled({ 'render.md': note }, { theme })
-const shot = name => page.screenshot({ path: join(dir, name + '.jpg'), type: 'jpeg', quality: 72 })
+// 只供 Windows 配置窗识别：两份同名占位文件、零个转换器，无保存或执行。
+function candidates(dir) {
+  const bins = ['2024', '2025'].map(year => {
+    const bin = join(dir, 'TeX Live', year, 'bin', 'windows')
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(join(bin, 'xelatex.exe'), 'not executable')
+    return bin
+  })
+  return [...bins, join(process.env.SystemRoot, 'System32'), process.env.SystemRoot].join(';')
+}
+const testPath = light && process.platform === 'win32' ? candidates : undefined
+const { app, page, dir } = await launchInstalled({ 'render.md': note }, { theme, testPath })
+const shot = name => page.screenshot({ path: join(dir, name + '.jpg'), type: 'jpeg', quality: 72, scale: 'css' })
 let settings
 
 try {
@@ -76,6 +88,44 @@ try {
     const window = await app.browserWindow(page)
     await window.evaluate(win => { win.unmaximize(); win.setSize(740, 760) })
     await captureSettings('light-zh')
+    if (testPath) {
+      const system = tikz().getByRole('radio', { name: '系统 LaTeX', exact: true })
+      const click = name => settings.getByRole('button', { name, exact: true }).click()
+      await settings.getByText('当前工作区', { exact: true }).first().click()
+      await system.check()
+      await tikz().getByText('请配置 XeLaTeX 路径。', { exact: true }).waitFor()
+      await window.evaluate(win => { win.setSize(740, 1390) })
+      await system.evaluate(el => el.scrollIntoView({ block: 'center' }))
+      assert.equal(await settings.locator('.br-types').evaluate(el => el.scrollWidth - el.clientWidth), 0)
+      await shot('system-zh')
+      const configure = tikz().getByRole('button', { name: '配置', exact: true })
+      const path = tool => settings.getByRole('textbox', { name: tool + ' 的完整路径' })
+      await configure.first().click()
+      await click('自动识别')
+      await settings.getByText('请选择一个安装位置').waitFor()
+      assert.equal(await path('xelatex').inputValue(), '')
+      const expected = year => join(dir, 'TeX Live', year, 'bin', 'windows', 'xelatex.exe')
+      for (const year of ['2024', '2025']) {
+        assert.ok((await settings.locator('body').innerText()).includes('安装目录版本：' + year + '\n' + expected(year)))
+      }
+      await shot('candidates')
+      await settings.getByText(expected('2024')).click()
+      assert.equal(await path('xelatex').inputValue(), expected('2024'))
+      await click('取消')
+      await configure.last().click()
+      const manual = join(dir, 'target', 'dvisvgm.exe')
+      await path('dvisvgm').fill(manual)
+      await click('自动识别')
+      await settings.getByText('未找到程序，请手动填写路径。').waitFor()
+      assert.equal(await path('dvisvgm').inputValue(), manual)
+      await shot('manual')
+      await click('取消')
+      assert.equal(await tikz().getByText('未配置', { exact: true }).count(), 2)
+      await click('引擎恢复继承')
+      await settings.getByRole('button', { name: '引擎恢复继承' }).waitFor({ state: 'hidden' })
+      assert.ok(!await system.isChecked())
+      await settings.getByText('用户默认', { exact: true }).first().click()
+    }
     await tikz().getByText('便携导言区', { exact: true }).click()
     const preamble = tikz().getByRole('textbox', { name: '便携导言区', exact: true })
     await preamble.fill('\\newcommand{\\LabLabel}{用户线路}')
