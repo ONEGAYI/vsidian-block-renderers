@@ -1,6 +1,7 @@
 import type { EditorSdk, Renderer } from 'vsidian-addon-sdk'
 import { messages } from './messages'
 import { compile, portableImage } from './portable'
+import { prepareTikz, type TikzInput } from './tikzInput.mjs'
 import type { Engine, Runtime } from './runtime'
 
 export function createTikz(sdk: EditorSdk) {
@@ -9,10 +10,11 @@ export function createTikz(sdk: EditorSdk) {
   const text = (key: Key) => messages[key][sdk.locale?.get().startsWith('zh') ? 'zh-cn' : 'en']
   const mounted = new Map<HTMLElement, Job>()
   let runtime: Runtime | undefined
+  let preamble = ''
   let engine: Promise<Engine | null> | undefined
   let queue = Promise.resolve()
 
-  function fallback(container: HTMLElement, code: string, key: Key, configure = false) {
+  function fallback(container: HTMLElement, code: string, key: Key, configure?: 'runtime' | 'system') {
     const source = document.createElement('pre')
     source.textContent = code
     source.style.cssText = 'text-align:left;max-width:100%;width:fit-content;margin-inline:auto;overflow-x:auto'
@@ -22,14 +24,16 @@ export function createTikz(sdk: EditorSdk) {
     const nav = sdk.settingsNavigation
     if (!configure || !nav) return
     const go = document.createElement('button')
-    go.textContent = text('openTikz')
+    go.textContent = text(configure === 'system' ? 'openSystem' : 'openTikz')
     go.style.cssText = 'margin:4px 10px;padding:4px 10px;background:var(--vscode-button-background);' +
       'color:var(--vscode-button-foreground);border:none;border-radius:4px;cursor:pointer;font:inherit'
-    go.onclick = () => nav.open({ kind: 'group', key: 'tikz' }, { severity: 'warning', text: messages.install })
+    go.onclick = () => configure === 'system'
+      ? nav.open({ kind: 'def', key: 'tikz.systemPreamble' }, { severity: 'neutral', text: messages.document })
+      : nav.open({ kind: 'group', key: 'tikz' }, { severity: 'warning', text: messages.install })
     container.append(go)
   }
 
-  async function paint(container: HTMLElement, { code, abort: { signal } }: Job, version: string) {
+  async function paint(container: HTMLElement, { code, abort: { signal } }: Job, version: string, input: TikzInput) {
     if (signal.aborted) return
     try {
       engine ??= sdk.channel.request('tikz.runtime', version, { timeoutMs: 25000 })
@@ -38,10 +42,10 @@ export function createTikz(sdk: EditorSdk) {
       if (signal.aborted) return
       if (!bundle) {
         engine = undefined
-        fallback(container, code, 'inaccessible', true)
+        fallback(container, code, 'inaccessible', 'runtime')
         return
       }
-      const raw = await compile(bundle, code, signal)
+      const raw = await compile(bundle, input, signal)
       if (signal.aborted) return
       const svg = portableImage(raw, bundle.fonts)
       const image = document.createElement('img')
@@ -59,14 +63,17 @@ export function createTikz(sdk: EditorSdk) {
     mounted.get(container)?.abort.abort()
     const job = { code, abort: new AbortController() }
     mounted.set(container, job)
+    if (code.length > 65536) return fallback(container, code, 'failed')
+    const input = prepareTikz(code, preamble)
+    if (input.kind === 'document') return fallback(container, code, 'document', 'system')
     const version = runtime?.version
     if (runtime?.status !== 'ready' || !version) {
       const status = runtime?.status ?? 'checking'
-      fallback(container, code, status === 'invalid' ? 'invalidPack' : status, status !== 'checking')
+      fallback(container, code, status === 'invalid' ? 'invalidPack' : status, status === 'checking' ? undefined : 'runtime')
       return
     }
     container.textContent = text('compiling')
-    queue = queue.then(() => paint(container, job, version))
+    queue = queue.then(() => paint(container, job, version, input))
   }
 
   function release(container: HTMLElement) {
@@ -86,10 +93,12 @@ export function createTikz(sdk: EditorSdk) {
 
   return {
     renderer,
-    update(next?: Runtime) {
-      if (runtime?.version === next?.version && runtime?.status === next?.status) return
-      engine = undefined
+    update(next?: Runtime, portablePreamble = '') {
+      const changed = runtime?.version !== next?.version || runtime?.status !== next?.status
+      if (!changed && preamble === portablePreamble) return
+      if (changed) engine = undefined
       runtime = next
+      preamble = portablePreamble
       // 只重画仍由平台挂载的围栏。已释放、编辑中及屏外实例等待下次 mount。
       mounted.forEach(({ code }, container) => next ? mount(container, code) : release(container))
     },

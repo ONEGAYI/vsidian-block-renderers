@@ -1,7 +1,8 @@
 import * as vscode from 'vscode'
 import { observe, readEngine, type Reader } from './runtime'
 import { migration, type Migration, type Storage } from './migration'
-import { ids, maxAliases, maxLength, resolveAliases, types, type Preferences, type Scope, type Snapshot, type Type } from './renderers'
+import { ids, maxAliases, maxLength, maxPreamble, preambles, resolveAliases, types,
+  type Preamble, type Preferences, type Scope, type Snapshot, type Type } from './renderers'
 
 interface Settings {
   registerPage(page: { entry: string; css: string[] }): void
@@ -46,11 +47,18 @@ function preferences(values: Record<string, unknown> = {}): Preferences {
         ? aliases : [types[id].alias],
     }
   }
-  return { tikz: read('tikz'), wavedrom: read('wavedrom') }
+  function preamble(key: Preamble) {
+    const text = values['tikz.' + key]
+    return typeof text === 'string' && text.length <= maxPreamble ? text : ''
+  }
+  return {
+    tikz: { ...read('tikz'), portablePreamble: preamble('portablePreamble'), systemPreamble: preamble('systemPreamble') },
+    wavedrom: read('wavedrom'),
+  }
 }
 
 function setup({ settings, channel, runtimeResources, storage }: Setup) {
-  const definitions = ids.flatMap(group => {
+  const switchesAndAliases = ids.flatMap(group => {
     const { name, alias } = types[group]
     return [
       { group, key: group + '.enabled', title: '启用 ' + name + ' · Enable ' + name, type: 'boolean', default: true },
@@ -60,6 +68,10 @@ function setup({ settings, channel, runtimeResources, storage }: Setup) {
       },
     ]
   })
+  const definitions = [...switchesAndAliases, ...preambles.map(field => ({
+    group: 'tikz' as const, key: 'tikz.' + field, type: 'string', default: '', multiline: true, maxLength: maxPreamble,
+    title: field === 'portablePreamble' ? '便携导言区 · Portable preamble' : '系统导言区 · System LaTeX preamble',
+  }))]
   settings.registerDefinitions(definitions, ids.map(key => ({ key, title: types[key].name })))
   settings.registerPage({ entry: 'dist/settings.js', css: ['dist/settings.css'] })
 
@@ -119,6 +131,8 @@ function setup({ settings, channel, runtimeResources, storage }: Setup) {
       })
       if (errors.some(Boolean)) return { ok: false }
       next = aliases
+    } else if (def.type === 'string') {
+      if (typeof value !== 'string' || value.length > maxPreamble) return { ok: false }
     } else if (typeof value !== 'boolean') return { ok: false }
     const { ok } = await settings.update(scope, { [def.key]: next })
     return { ok, snapshot: snapshot() }

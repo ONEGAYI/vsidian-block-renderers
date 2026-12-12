@@ -16,7 +16,7 @@ defineAddonPage(publisher + '.' + name, sdk => {
   const tikz = createTikz(sdk)
   const providers = { wavedrom: waveDrom, tikz: () => tikz.renderer }
   return watch(sdk, ({ effective, runtime }) => {
-    tikz.update(effective.tikz.enabled ? runtime : undefined)
+    tikz.update(effective.tikz.enabled ? runtime : undefined, effective.tikz.portablePreamble)
     for (const [key, create] of Object.entries(providers)) {
       const id = key as Type
       const current = handles.get(id)

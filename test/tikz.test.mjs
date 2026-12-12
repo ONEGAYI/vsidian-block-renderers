@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { chromium } from 'playwright'
 import { SDK_BRIDGE_REGISTRY_GLOBAL } from '../tools/sdkBridge.mjs'
 import { inspectWave } from './paint.mjs'
+import { documentSource } from './inputSamples.mjs'
 
 const good = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40"><rect width="80" height="12" fill="black"/><text y="30">信号</text></svg>'
 const source = '\\begin{tikzpicture}\\node{信号};\\end{tikzpicture}'
@@ -21,24 +22,27 @@ test('TikZ 缺包只导航；同一容器热恢复、损坏回退，不影响 Wa
     const loaded = []
     let revision = 0
     let accept
-    window.tasks = { created: 0, stopped: 0 }
+    window.tasks = { created: 0, stopped: 0, sent: [] }
     window.Worker = class {
       constructor() { tasks.created++ }
       postMessage(msg) {
         if (msg.type === 'boot') this.reply({ type: 'ready' })
-        else if (msg.source !== 'hang') this.reply({
-          type: 'ok', id: msg.id, svg: msg.source === source ? good : msg.source,
-        })
+        else {
+          tasks.sent.push(msg)
+          if (!msg.source.includes('hang')) this.reply({
+            type: 'ok', id: msg.id, svg: msg.source.includes(source) ? good : msg.source.match(/<svg[\s\S]*<\/svg>/)?.[0],
+          })
+        }
       }
       reply(data) { queueMicrotask(() => this.onmessage?.({ data })) }
       terminate() { tasks.stopped++ }
     }
     const timer = window.setTimeout
     window.setTimeout = (fn, ms, ...args) => timer(fn, ms >= 8000 ? 150 : ms, ...args)
-    window.deliver = async (status, version) => {
+    window.deliver = async (status, version, portablePreamble, systemPreamble) => {
       accept({ ok: true, result: { revision: revision++, runtime: { status, version }, effective: {
         wavedrom: { enabled: true, aliases: ['wavejson'] },
-        tikz: { enabled: true, aliases: ['tikzjax'] },
+        tikz: { enabled: true, aliases: ['tikzjax'], portablePreamble, systemPreamble },
       } } })
       await new Promise(resolve => timer(resolve))
     }
@@ -77,10 +81,24 @@ test('TikZ 缺包只导航；同一容器热恢复、损坏回退，不影响 Wa
   const [[target, toast]] = await page.evaluate(() => state().opened)
   assert.deepEqual(target, { kind: 'group', key: 'tikz' })
   assert.equal(toast.text['zh-cn'], '请下载 TikZ 运行包，或导入离线包。')
+  await page.evaluate(value => render(value), documentSource)
+  assert.match(await block.innerText(), /完整文档请使用系统 LaTeX/)
+  assert.deepEqual(await page.evaluate(() => state().loaded), [])
+  assert.equal(await page.evaluate(() => state().opened.length), 1)
+  await block.getByRole('button', { name: '前往系统 LaTeX 设置' }).click()
+  assert.deepEqual(await page.evaluate(() => state().opened.at(-1)[0]), { kind: 'def', key: 'tikz.systemPreamble' })
   await page.evaluate(() => deliver('ready', '0.4.0'))
+  assert.equal(await page.evaluate(() => tasks.created), 0)
+  await page.evaluate(value => render(value), source)
   const image = block.locator('img[alt="TikZ"]')
   const paint = await image.evaluate(inspectWave)
   assert.ok(paint.ink > 200 && paint.labels.includes('信号'))
+  await page.evaluate(() => deliver('ready', '0.4.0', '\\def\\Label{采样}', '\\systemOnly'))
+  await image.waitFor()
+  assert.ok((await page.evaluate(() => tasks.sent.at(-1).source)).startsWith('\\def\\Label{采样}\n\\begin{document}'))
+  const before = await page.evaluate(() => tasks.created)
+  await page.evaluate(() => deliver('ready', '0.4.0', '\\def\\Label{采样}', '\\different'))
+  assert.equal(await page.evaluate(() => tasks.created), before)
   await page.evaluate(() => deliver('invalid'))
   assert.equal(await image.count(), 0)
   assert.match(await block.innerText(), /损坏/)

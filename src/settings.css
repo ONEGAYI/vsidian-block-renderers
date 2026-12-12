@@ -34,21 +34,52 @@
   padding: 0;
 }
 
+.br-preamble {
+  padding-block: 9px;
+  border-top: 1px solid var(--br-rule);
+  font-size: 13px;
+}
+
+.br-preamble summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.br-preamble .br-note {
+  margin-block: 6px;
+}
+
+.br-preamble textarea.br-input {
+  display: block;
+  width: 100%;
+  min-height: 74px;
+  height: 90px;
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  resize: vertical;
+  font-family: var(--vscode-editor-font-family);
+  line-height: 1.5;
+}
+
+.br-preamble [hidden] {
+  display: none;
+}
+
 .br-migrate [hidden], .br-feedback:empty {
   display: none;
 }
 
-.br-migrate .br-button:disabled {
+.br-button:disabled {
   opacity: 0.55;
   cursor: default;
 }
 
-.br-migrate .br-accent {
+.br-button.br-accent {
   color: var(--vscode-button-foreground);
   background: var(--vscode-button-background);
 }
 
-.br-migrate .br-accent:hover {
+.br-button.br-accent:hover:not(:disabled) {
   background: var(--vscode-button-hoverBackground);
 }
 

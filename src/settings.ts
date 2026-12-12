@@ -1,9 +1,10 @@
 import { defineAddonPage, type Expandable, type SettingsSdk } from 'vsidian-addon-sdk'
 import { name, publisher } from '../package.json'
 import { messages } from './messages'
-import { aliasProblem, ids, resolveAliases, types, type Scope, type Snapshot, type Type } from './renderers'
+import { aliasProblem, ids, preambles, resolveAliases, types, type Scope, type Snapshot, type Type } from './renderers'
 import { watch } from './watch'
 import { resourcePanel } from './resourcePanel'
+import { preambleControl } from './preamble'
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, className: string) {
   const element = document.createElement(tag)
@@ -70,8 +71,14 @@ defineAddonPage<SettingsSdk>(publisher + '.' + name, async sdk => {
     if (id === 'wavedrom') {
       const engine = ui!.resource({ kind: 'bundled', label: messages.engine })
       row.content.append(engine.element)
-    } else if (files) {
-      row.content.append(files.pack)
+    } else {
+      if (files) row.content.append(files.pack)
+      for (const field of preambles) {
+        const control = preambleControl(field, t, save)
+        row.content.append(control.element)
+        targets.set(control.key, control.input)
+        refresh.push(() => control.update(scope, prefs().tikz[field], state.overrides.includes(control.key)))
+      }
     }
 
     const tags = node('div', 'br-tags')
@@ -100,7 +107,7 @@ defineAddonPage<SettingsSdk>(publisher + '.' + name, async sdk => {
     let issue: ReturnType<typeof aliasProblem>
     let layer = scope
     let editing = false
-    async function save(key: string, value?: boolean | string[]) {
+    async function save(key: string, value?: boolean | string[] | string) {
       const target = scope
       if (key === aliasesKey) {
         if (editing) return false

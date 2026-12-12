@@ -8,7 +8,12 @@ export const types = {
 export type Type = keyof typeof types
 export const ids = Object.keys(types) as Type[]
 export type Scope = 'user' | 'workspace'
-export type Preferences = Record<Type, { enabled: boolean; aliases: readonly string[] }>
+export const preambles = ['portablePreamble', 'systemPreamble'] as const
+export type Preamble = typeof preambles[number]
+export const maxPreamble = 16384
+export type Preferences = Record<Type, { enabled: boolean; aliases: readonly string[] }> & {
+  tikz: Record<Preamble, string>
+}
 export interface Snapshot {
   revision: number
   runtime?: Runtime
