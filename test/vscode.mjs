@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { _electron } from 'playwright'
+import { ensureTestDesktop } from './desktop.mjs'
 
 export async function webviewWith(page, text) {
   const deadline = Date.now() + 15000
@@ -17,6 +18,7 @@ export async function webviewWith(page, text) {
 
 // 使用单独的 profile 和扩展目录。安装与启动均不指向用户的 VS Code 数据。
 export async function launchInstalled(notes) {
+  ensureTestDesktop()
   const executablePath = process.env.VSIDIAN_TEST_VSCODE_PATH
   const host = process.env.VSIDIAN_VSIX
   if (!executablePath || !host) throw new Error('Set VSIDIAN_TEST_VSCODE_PATH and VSIDIAN_VSIX')
