@@ -1,33 +1,6 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { runInNewContext } from 'node:vm'
-
-const manifest = JSON.parse(readFileSync('package.json', 'utf8'))
-
-async function register() {
-  const extension = { id: manifest.publisher + '.' + manifest.name }
-  const subscriptions = []
-  let definition
-  let disposed = false
-  const host = {
-    registerAddon(owner, addon) {
-      assert.equal(owner, extension)
-      definition = addon
-      return { ok: true, dispose() { disposed = true } }
-    },
-  }
-  const vscode = { extensions: { getExtension(id) {
-    assert.equal(id, 'onegayi.vsidian')
-    return { exports: host, activate: async () => host }
-  } } }
-  const module = { exports: {} }
-  runInNewContext(readFileSync(manifest.main, 'utf8'), {
-    module, setTimeout, clearTimeout, require(id) { assert.equal(id, 'vscode'); return vscode },
-  })
-  await module.exports.activate({ extension, subscriptions })
-  return { definition, subscriptions, disposed: () => disposed }
-}
+import { register } from './register.mjs'
 
 test('由 Vsidian 决定何时启用页面，扩展释放注册句柄', async () => {
   const { definition, subscriptions, disposed } = await register()
@@ -111,4 +84,135 @@ test('停用期仍可读写设置，实时分发有效值，不用用户默认�
   const inherited = await read(null)
   assert.deepEqual([...inherited.effective.wavedrom.aliases], ['Wave'])
   assert.equal(inherited.effective.wavedrom.enabled, true)
+})
+
+async function resources(manager, storage) {
+  const { definition } = await register()
+  const topics = new Map()
+  const channel = { handle(topic, handle) { topics.set(topic, handle) } }
+  definition.setup({ channel, runtimeResources: manager, storage, settings: {
+    registerDefinitions() {}, registerPage() {}, get: () => ({ values: {}, sources: {} }), onChanged() {},
+  } })
+  await new Promise(resolve => setImmediate(resolve))
+  return { topics, enable(reader) {
+    definition.enable({ channel, pages: { registerEditor() {} }, runtimeResources: reader })
+  } }
+}
+
+test('停用时登记完整上游清单，只检查本机；热识别备选版、移除与损坏', async () => {
+  let manifests, changed
+  const states = (newer, older, selected) => ({
+    host: 'local', remote: false, directory: '/test',
+    versions: ['0.4.0', '0.3.0'].map((version, i) =>
+      ({ resource: 'tikz', version, status: i ? older : newer, selected: version === selected })),
+  })
+  let downloads = 0
+  const { topics, enable } = await resources({
+    register(list) { manifests = list; return { ok: true } },
+    onChanged(fn) { changed = fn },
+    check: async () => ({ ok: true, value: states('missing', 'missing') }),
+    download() { downloads++ },
+  })
+  assert.deepEqual(Array.from(manifests, item => item.version), ['0.4.0', '0.3.0'])
+  for (const manifest of manifests) {
+    assert.equal(manifest.resource, 'tikz')
+    assert.equal(manifest.arch, 'any')
+    assert.equal(manifest.platform, 'any')
+    assert.equal(manifest.compatible, true)
+    assert.deepEqual(Array.from(manifest.files, f => f.name), ['main.js', 'styles.css'])
+    for (const file of manifest.files) {
+      assert.match(file.sha256, /^[0-9a-f]{64}$/)
+      assert.ok(file.size >= 2000000)
+      assert.equal(manifest.sources[0].urls[file.name],
+        'https://github.com/JackVinati/tikzjax-next/releases/download/' + manifest.version + '/' + file.name)
+    }
+  }
+  const watch = topics.get('renderers.watch')
+  const first = await watch(null)
+  assert.equal(first.runtime.status, 'missing')
+  const update = watch(first.revision)
+  changed(states('invalid', 'ready', '0.3.0'))
+  assert.equal((await update).runtime.version, '0.3.0')
+  changed(states('invalid', 'missing'))
+  assert.equal((await watch(null)).runtime.status, 'invalid')
+  assert.ok(!topics.has('tikz.runtime'))
+  const calls = []
+  enable({ async read(resource, name) {
+    calls.push([resource, name])
+    return { ok: true, value: { version: '0.3.0', bytes: new Uint8Array(0) } }
+  } })
+  assert.deepEqual(calls, [])
+  const get = topics.get('tikz.runtime')
+  assert.equal(await get({ resource: 'other' }), null)
+  assert.deepEqual(calls, [])
+  assert.equal(await get('0.4.0'), null)
+  assert.ok(calls.length && calls.every(([r, n]) => r === 'tikz' && ['main.js', 'styles.css'].includes(n)))
+  assert.equal(downloads, 0)
+})
+
+test('来源只在执行机保存，拒绝非 HTTPS、凭据和工作区写入；批量任务由用户发起、可取消', async () => {
+  const files = new Map()
+  const storage = {
+    async list() { return { ok: true, entries: [...files.keys()].map(path => ({ path })) } },
+    async readFile(name) { return files.has(name) ? { ok: true, value: files.get(name) } : { ok: false } },
+    async writeFile(name, data) { files.set(name, data); return { ok: true } },
+  }
+  const calls = []
+  const ok = { ok: true, value: { host: 'ssh:test', remote: true, directory: '/test', versions: [] } }
+  const manager = {
+    register: () => ({ ok: true }), onChanged() {}, check: async () => ok,
+    async setCustomSource(value) { calls.push(value?.baseUrl); return ok },
+    async download(target, opts) {
+      assert.equal(target, undefined)
+      calls.push(opts.source)
+      opts.onProgress({ resource: 'tikz', version: '0.4.0', completed: 20, total: 100 })
+      return new Promise(resolve => opts.signal.addEventListener('abort', () => resolve({ ok: false, reason: 'cancelled' })))
+    },
+    async exportZip(target) { calls.push(target?.version ?? 'all'); return ok },
+    async openDirectory() { calls.push('open'); return ok },
+    async chooseDirectory(mode) { calls.push(mode); return ok },
+  }
+  const { topics } = await resources(manager, storage)
+  const run = topics.get('resources.manage')
+  const initial = await run({ action: 'info' })
+  assert.equal(initial.source.mode, 'auto')
+  assert.ok(initial.customSupported)
+  assert.equal(initial.state.remote, true)
+  const source = { action: 'source', mode: 'custom', baseUrl: 'https://assets.example.org/0.4.0/' }
+  for (const baseUrl of ['http://example.org', '/tmp/a', 'https://user:pwd@example.org', 'https://example.org/?secret=1',
+    'https://example.org/#trick', 'https://ex ample.org']) assert.ok(!(await run({ ...source, baseUrl })).ok)
+  assert.ok(!(await run({ ...source, scope: 'workspace' })).ok)
+  assert.equal(files.size, 0)
+  assert.deepEqual(calls, [])
+  assert.ok((await run(source)).ok)
+  const restored = (await resources(manager, storage)).topics.get('resources.manage')
+  assert.equal((await restored({ action: 'info' })).source.baseUrl, source.baseUrl)
+  assert.deepEqual(calls, [source.baseUrl, source.baseUrl])
+  const pending = restored({ action: 'download' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal((await restored({ action: 'progress' })).progress.completed, 20)
+  assert.equal((await restored({ action: 'download' })).reason, 'busy')
+  await restored({ action: 'cancel' })
+  assert.equal((await pending).reason, 'cancelled')
+  assert.equal(calls.at(-1), 'custom')
+  for (const action of ['pick', 'open', 'default', 'exportAll']) assert.ok((await restored({ action })).ok)
+  assert.deepEqual(calls.slice(-4), ['pick', 'open', 'default', 'all'])
+  assert.ok((await restored({ action: 'source', mode: 'upstream' })).ok)
+  assert.equal(calls.at(-1), undefined)
+  const unsupported = (await resources({ ...manager, setCustomSource: undefined }, storage)).topics.get('resources.manage')
+  assert.ok(!(await unsupported({ action: 'info' })).customSupported)
+  assert.ok(!(await unsupported(source)).ok)
+  for (const key of files.keys()) files.set(key, '{"mode":"custom","baseUrl":"http://bad.invalid"}')
+  const damaged = (await resources(manager, storage)).topics.get('resources.manage')
+  assert.ok(!(await damaged({ action: 'info' })).source)
+  assert.ok(!(await damaged({ action: 'download' })).ok)
+  const unreadable = (await resources(manager,
+    { ...storage, readFile: async () => ({ ok: false, reason: 'error' }) })).topics.get('resources.manage')
+  assert.ok(!(await unreadable({ action: 'info' })).source)
+  files.clear()
+  const readOnly = (await resources(manager,
+    { ...storage, writeFile: async () => ({ ok: false, reason: 'error' }) })).topics.get('resources.manage')
+  assert.ok(!(await readOnly(source)).ok)
+  assert.equal(calls.at(-1), undefined, '偏好无法持久化时撤回本次来源登记')
+  assert.equal((await readOnly({ action: 'info' })).source.mode, 'auto')
 })

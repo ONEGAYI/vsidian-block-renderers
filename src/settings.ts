@@ -3,6 +3,7 @@ import { name, publisher } from '../package.json'
 import { messages } from './messages'
 import { aliasProblem, ids, resolveAliases, types, type Scope, type Snapshot, type Type } from './renderers'
 import { watch } from './watch'
+import { resourcePanel } from './resourcePanel'
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, className: string) {
   const element = document.createElement(tag)
@@ -10,7 +11,7 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, className: string) 
   return element
 }
 
-defineAddonPage<SettingsSdk>(publisher + '.' + name, sdk => {
+defineAddonPage<SettingsSdk>(publisher + '.' + name, async sdk => {
   const root = sdk.mountRoot()
   if (!root) return
   const context = sdk.settingsContext
@@ -31,10 +32,13 @@ defineAddonPage<SettingsSdk>(publisher + '.' + name, sdk => {
   const prefs = () => scope === 'user' ? state.user : state.effective
   const refresh: (() => void)[] = []
   const targets = new Map<string, HTMLElement>()
+  const files = await resourcePanel(sdk, ui)
+  if (!active) return
 
   const render = () => {
     heading.textContent = t('types')
     for (const update of refresh) update()
+    files?.refresh(prefs().tikz.enabled)
   }
 
   function mount(id: Type) {
@@ -45,6 +49,7 @@ defineAddonPage<SettingsSdk>(publisher + '.' + name, sdk => {
     const options = (): Expandable => {
       const checked = prefs()[id].enabled
       const invalid = resolveAliases(id, prefs()).errors.some(Boolean)
+      const status = state.runtime?.status
       return {
         label,
         toggle: {
@@ -55,7 +60,9 @@ defineAddonPage<SettingsSdk>(publisher + '.' + name, sdk => {
           : invalid ? { tone: 'warning', text: messages.invalid }
           : !checked ? { tone: 'neutral', text: messages.disabled }
           : id === 'wavedrom' ? { tone: 'ready', text: messages.builtIn }
-          : { tone: 'neutral', text: messages.unavailable },
+          : !status ? { tone: 'neutral', text: messages.unavailable }
+          : { tone: status === 'ready' ? 'ready' : status === 'checking' ? 'neutral' : 'warning',
+            text: messages[status === 'invalid' ? 'invalidPack' : status] },
       }
     }
     const row = ui!.expandable(options())
@@ -63,6 +70,8 @@ defineAddonPage<SettingsSdk>(publisher + '.' + name, sdk => {
     if (id === 'wavedrom') {
       const engine = ui!.resource({ kind: 'bundled', label: messages.engine })
       row.content.append(engine.element)
+    } else if (files) {
+      row.content.append(files.pack)
     }
 
     const tags = node('div', 'br-tags')
@@ -82,7 +91,7 @@ defineAddonPage<SettingsSdk>(publisher + '.' + name, sdk => {
     form.append(input, add)
     tags.append(list, form, error, overrides)
     row.content.append(tags)
-    targets.set(id, row.element)
+    targets.set(id, id === 'tikz' && files ? files.pack : row.element)
     targets.set(enabledKey, row.element)
     targets.set(aliasesKey, tags)
 
@@ -191,6 +200,7 @@ defineAddonPage<SettingsSdk>(publisher + '.' + name, sdk => {
     scope = context.scopeState().scope
     ids.forEach(mount)
     root.append(group)
+    if (files) root.append(files.section)
     render()
     sdk.locale?.onChange(render)
     context.onScopeChange(() => {

@@ -76,6 +76,12 @@ try {
     const window = await app.browserWindow(page)
     await window.evaluate(win => { win.unmaximize(); win.setSize(740, 760) })
     await captureSettings('light-zh')
+    await settings.getByText('资源与迁移', { exact: true }).click()
+    const files = settings.locator('.br-migration')
+    await files.getByRole('button', { name: '下载全部' }).waitFor()
+    await files.scrollIntoViewIfNeeded()
+    assert.equal(await files.evaluate(el => el.scrollWidth - el.clientWidth), 0)
+    await shot('migration-zh')
   } else {
     await page.keyboard.press('Control+b')
     assert.ok(await toggle().isChecked())

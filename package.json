@@ -22,6 +22,7 @@
   "activationEvents": [],
   "keywords": [
     "vsidian-addon",
+    "tikz",
     "wavedrom"
   ],
   "vsidianAddon": {
@@ -42,6 +43,8 @@
     "typecheck": "tsc --noEmit",
     "test": "npm run build && node --test test/*.test.mjs",
     "test:installed": "node test/smoke.mjs",
+    "test:portable": "node test/portable.mjs",
+    "test:runtime": "node test/installedPortable.mjs",
     "test:settings": "node test/installedSettings.mjs && node test/installedSettings.mjs --light",
     "vscode:prepublish": "npm run typecheck && npm run build",
     "package": "vsce package --no-dependencies --skip-license --out dist/block-renderers.vsix"

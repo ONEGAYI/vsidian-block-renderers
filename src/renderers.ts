@@ -1,3 +1,5 @@
+import type { Runtime } from './runtime'
+
 // 同一组身份同时用于设置、搜索定位和提供者登记。
 export const types = {
   tikz: { name: 'TikZ', alias: 'tikzjax' },
@@ -9,6 +11,7 @@ export type Scope = 'user' | 'workspace'
 export type Preferences = Record<Type, { enabled: boolean; aliases: readonly string[] }>
 export interface Snapshot {
   revision: number
+  runtime?: Runtime
   effective: Preferences
   user: Preferences
   overrides: string[]

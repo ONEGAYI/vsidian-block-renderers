@@ -1,4 +1,4 @@
-.br-types {
+.br-types, .br-migration {
   --br-edge: color-mix(in srgb, var(--vscode-editor-foreground) 10%, transparent);
   --br-rule: var(--vscode-panel-border, var(--br-edge));
   --br-inset: 20px;
@@ -7,6 +7,49 @@
   border-radius: 10px;
   background: color-mix(in srgb, var(--vscode-editor-foreground) 4%, var(--vscode-editor-background));
   container-type: inline-size;
+}
+
+.br-migration {
+  margin-top: 12px;
+  padding-bottom: 2px;
+}
+
+.br-migrate {
+  display: grid;
+  gap: 12px;
+  padding-block: 10px;
+  font-size: 13px;
+}
+
+.br-directory {
+  overflow-wrap: anywhere;
+  font: 12px var(--vscode-editor-font-family);
+  color: var(--vscode-descriptionForeground);
+}
+
+.br-pack {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.br-migrate [hidden], .br-feedback:empty {
+  display: none;
+}
+
+.br-migrate .br-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.br-migrate .br-accent {
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+}
+
+.br-migrate .br-accent:hover {
+  background: var(--vscode-button-hoverBackground);
 }
 
 .br-types .br-heading {
@@ -89,5 +132,5 @@
 }
 
 @media (max-width: 700px) {
-  .br-types { --br-inset: 12px; }
+  .br-types, .br-migration { --br-inset: 12px; }
 }
