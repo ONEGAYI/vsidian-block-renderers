@@ -34,6 +34,68 @@
   padding: 0;
 }
 
+.br-engines {
+  min-width: 0;
+  margin: 12px 0 0;
+  padding: 0 0 12px;
+  border: 0;
+  border-bottom: 1px solid var(--br-rule);
+  font-size: 13px;
+}
+
+.br-engines legend {
+  margin-bottom: 8px;
+  padding: 0;
+  color: var(--vscode-descriptionForeground);
+  font-size: 12px;
+}
+
+.br-engine {
+  border-inline-start: 2px solid var(--br-edge);
+  padding: 6px 12px 2px;
+}
+
+.br-engine + .br-engine, .br-engine-inherit {
+  margin-top: 8px;
+}
+
+.br-engine[data-picked="true"] {
+  background: color-mix(in srgb, var(--vscode-focusBorder) 7%, transparent);
+  border-color: var(--vscode-focusBorder);
+}
+
+.br-engine > label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.br-engine > label > input {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--vscode-focusBorder);
+  cursor: pointer;
+}
+
+body.vscode-dark .br-engine > label > input { color-scheme: dark; }
+
+.br-deps {
+  padding-inline-start: 24px;
+}
+
+.br-engine-inherit [hidden] {
+  display: none;
+}
+
+@container (max-width: 440px) {
+  .br-engine { padding-inline: 8px; }
+  .br-deps { padding-inline-start: 6px; }
+}
+
 .br-preamble {
   padding-block: 9px;
   border-top: 1px solid var(--br-rule);

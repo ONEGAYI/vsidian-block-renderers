@@ -1,3 +1,3 @@
 {
-  "extension.description": "Draw timing diagrams, register bit fields and logic circuits with WaveDrom, or create portable TikZ figures in Vsidian Markdown notes."
+  "extension.description": "Draw timing, register and logic diagrams with WaveDrom, or render TikZ with a portable runtime or system LaTeX in Vsidian Markdown notes."
 }

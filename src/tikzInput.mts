@@ -80,3 +80,24 @@ export function inputOrigin(input: TikzInput, line?: number, bodyLine = 1): Orig
   if (!line || !Number.isInteger(line) || !Number.isInteger(bodyLine) || bodyLine < 1) return
   return input.origins[line - bodyLine]
 }
+
+// R01：XeTeX 默认驱动生成的 XDV 在 dvisvgm 中会丢曲线；单独补位图 special。
+// 完整文档自带类和导言区，不叠加片段的默认字体或用户宏。
+export function systemDocument(input: TikzInput): TikzInput {
+  const prefix = [
+    '\\def\\pgfsysdriver{pgfsys-dvisvgm.def}',
+    '\\makeatletter',
+    '\\AddToHook{begindocument/end}{\\def\\Ginclude@bmp#1{\\special{dvisvgm:img ' +
+      '\\the\\Gin@req@width\\space \\the\\Gin@req@height\\space #1}}}',
+    '\\makeatother',
+  ]
+  if (input.kind !== 'document') prefix.push(
+    '\\documentclass[tikz,border=2pt]{standalone}',
+    '\\usepackage{fontspec}',
+    '\\setmainfont{FandolSong-Regular.otf}',
+  )
+  return {
+    kind: input.kind, source: [...prefix, input.source].join('\n'),
+    origins: [...prefix.map(() => ({ kind: 'generated' as const })), ...input.origins],
+  }
+}

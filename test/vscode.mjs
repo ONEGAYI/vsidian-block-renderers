@@ -17,7 +17,7 @@ export async function webviewWith(page, text) {
 }
 
 // 使用单独的 profile 和扩展目录。安装与启动均不指向用户的 VS Code 数据。
-export async function launchInstalled(notes, { theme = 'Default Dark Modern' } = {}) {
+export async function launchInstalled(notes, { theme = 'Default Dark Modern', customDialogs = false, testPath } = {}) {
   ensureTestDesktop()
   const executablePath = process.env.VSIDIAN_TEST_VSCODE_PATH
   const host = process.env.VSIDIAN_VSIX
@@ -31,6 +31,8 @@ export async function launchInstalled(notes, { theme = 'Default Dark Modern' } =
   mkdirSync(join(profile, 'User'), { recursive: true })
   for (const [name, text] of Object.entries(notes)) writeFileSync(join(workspace, name), text)
   writeFileSync(join(profile, 'User/settings.json'), JSON.stringify({
+    // 授权用真实 VS Code 确认框；测试只操作隔离窗口内可见的按钮。
+    ...(customDialogs ? { 'window.dialogStyle': 'custom' } : {}),
     'workbench.colorTheme': theme,
     'workbench.startupEditor': 'none',
     'workbench.editorAssociations': { '*.md': 'onegayi.vsidian.editor' },
@@ -52,6 +54,7 @@ export async function launchInstalled(notes, { theme = 'Default Dark Modern' } =
       windowsHide: true, stdio: 'inherit', timeout: 60000, env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
     })
   }
+  if (testPath) env[Object.keys(env).find(key => key.toUpperCase() === 'PATH') ?? 'PATH'] = testPath(dir)
   const app = await _electron.launch({
     executablePath, env,
     args: [...args, '--disable-workspace-trust', '--disable-updates', '--skip-release-notes',

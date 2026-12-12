@@ -2,6 +2,8 @@
 
 [组件任务 #1](https://github.com/ONEGAYI/vsidian-block-renderers/issues/1) · [产品规格 §3](../specs/block-renderers.md) · [平台授权与执行边界 §4](https://github.com/ONEGAYI/vsidian/blob/aa19c02db826223242c4e7cad9d881e78a87ab0d/docs/specs/addon-rendering-services.md)
 
+> 以下为 R01 原始探针结论，后续改用[隔离环境下的两步方案](#补证在-v12-隔离环境中改用两步)。
+
 **Windows 推荐继续验证 XeLaTeX → XDV → xdvipdfmx → PDF → pdftocairo，禁止自动执行**。同一份完整文档只有这条组合保住中文、数学、数据折线和图片。仅靠临时目录、关闭 shell 和 TeX 文件名限制，仍能经目录符号链接读到授权根外的测试文件。
 
 ## Windows 实测 · 2026-12-12
@@ -56,6 +58,14 @@ Windows 11，构建 26200，Python 3.13.9。TeX Live 2025，XeTeX 3.141592653-2.
 | ![折线和中文均完整](../../probes/native/wsl/pdf-cairo.jpg) | ![本次中文保留](../../probes/native/wsl/pdf-pdf2svg.jpg) | ![仅余文字，坐标重叠](../../probes/native/wsl/xdv.jpg) |
 
 五项观测契约通过。文件读取对照允许；上级路径、绝对路径和间接上行均拒绝，但**目录符号链接仍能跨出合成授权根**。未产生命令标志文件；语法错误正确定位至第 3 行；循环已启动并在 2,008 ms 超时回收。不能将“探针通过”解释为“隔离通过”。本轮 SSH 服务已退出，监听端口释放，临时公钥、主机密钥、程序、宏格式和工作目录均清除。
+
+## 补证：在 V12 隔离环境中改用两步
+
+以上测的是原始探针。后续在 Windows 低权限 AppContainer（LPAC）中，`xdvipdfmx` 加载运行库被拒绝；见 [V12 实施记录](https://github.com/ONEGAYI/vsidian/blob/664f34f1/docs/specs/addon-rendering-services.md#43-执行服务与验证边界)。保留隔离边界，改用 XeLaTeX → XDV → dvisvgm，关键是[在文档类之前选择 PGF 的 SVG 驱动并补位图 special](../../src/tikzInput.mts)，而不是让转换器直接读取默认驱动输出。转换器禁用 PostScript、将字体转为轮廓、嵌入位图，只取第一页。
+
+[Windows 补证](https://github.com/ONEGAYI/vsidian-block-renderers/issues/1#issuecomment-7646083702)与 WSL 2 Ubuntu 24.04 x64 普通用户对照使用相同的完整文档、CSV、外部片段和橙色 PNG。TeX Live 2025（TUG 布局）两步都退出 0，SVG 有 29 条路径和 1 张内嵌 PNG，中文、数学与五点折线均可见。Linux 的验证对象是 V12 隔离执行器，未经过 Remote SSH 的组件授权流程。只验证了该样例的普通 PNG，未覆盖图片裁剪或其他格式。
+
+[R07 实装记录](r07.md)给出了组件使用的固定参数、相对安装清单、逐程序授权与双 VSIX 复验入口。下方保留最初的三步对照探针，其结论不会用于放宽执行权限。
 
 ## 复验
 

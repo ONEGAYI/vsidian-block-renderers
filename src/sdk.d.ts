@@ -1,4 +1,4 @@
-// ONEGAYI/vsidian@e8f66d08 docs/addons/api-reference.md 的最小消费面。
+// ONEGAYI/vsidian@664f34f1 docs/addons/api-reference.md 的最小消费面。
 // aliases、caseInsensitive 和 locale 需要包含相应增量的开发版。
 declare module 'vsidian-addon-sdk' {
   type Mode = 'live' | 'reading'
@@ -11,9 +11,26 @@ declare module 'vsidian-addon-sdk' {
     caseInsensitive?: boolean
     modes: readonly Mode[]
     exportFormats: readonly 'svg'[]
-    mount(container: HTMLElement, code: string, ctx: { language: string; mode: Mode }): void
+    usesSource?: true
+    mount(container: HTMLElement, code: string, ctx: MountContext): void
     release?(container: HTMLElement): void
   }
+
+  interface Source { readonly id: string }
+  interface MountContext { language: string; mode: Mode; readonly source?: Source }
+  type ExecutionInput = { name: string } & ({ text: string } | { bytes: Uint8Array } | { reference: string })
+  interface ExecutionJob {
+    inputs: readonly ExecutionInput[]
+    steps: readonly { tool: string; outputs: readonly string[] }[]
+  }
+  interface Diagnostic { tool: string; exitCode?: number; stdout: string; stderr: string }
+  type ExecutionFailure = 'no-source' | 'expired' | 'permission-required' | 'denied' | 'not-found'
+    | 'inaccessible' | 'too-large' | 'restricted' | 'unconfigured' | 'unavailable'
+    | 'timeout' | 'cancelled' | 'error' | 'limit' | 'missing-output'
+  type ExecutionResult = { diagnostics: readonly Diagnostic[] } & (
+    { status: 'ok'; outputs: readonly { name: string; bytes: Uint8Array }[] } |
+    { status: ExecutionFailure; tool?: string; reference?: string }
+  )
 
   interface RendererHandle {
     dispose(): void
@@ -39,6 +56,12 @@ declare module 'vsidian-addon-sdk' {
     }
     readonly renderers?: {
       register(renderer: Renderer): RendererHandle
+      readonly references?: {
+        onDidInvalidate(source: Source, listener: () => void): { dispose(): void }
+      }
+      readonly execution?: {
+        run(source: Source, job: ExecutionJob, options: { signal: AbortSignal; event?: Event }): Promise<ExecutionResult>
+      }
     }
   }
 
@@ -58,6 +81,13 @@ declare module 'vsidian-addon-sdk' {
     onState?(state: import('./runtime').State): void
   }
   interface Target { kind: 'def' | 'group'; key: string }
+  interface Tool {
+    kind: 'tool'
+    tool: string
+    label: Text
+    description: Text
+    required: boolean
+  }
   interface SettingsSdk extends PageSdk {
     mountRoot(): HTMLElement | null
     readonly settingsContext?: {
@@ -67,6 +97,7 @@ declare module 'vsidian-addon-sdk' {
       revealTarget?(target: Target, element: HTMLElement): boolean
     }
     readonly settingsControls?: {
+      readonly toolPicker?: true
       expandable(options: Expandable): {
         element: HTMLDetailsElement
         content: HTMLElement
@@ -74,6 +105,7 @@ declare module 'vsidian-addon-sdk' {
       }
       resource(options: { kind: 'bundled'; label: Text }): { element: HTMLElement }
       resource(options: Package): { element: HTMLElement; update(options: Package): void }
+      resource(options: Tool): { element: HTMLElement; update(options: Tool): void }
     }
   }
   export function defineAddonPage<S extends PageSdk = EditorSdk>(addonId: string, factory: (sdk: S) => void): void

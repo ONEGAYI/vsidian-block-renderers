@@ -22,7 +22,7 @@ export async function register() {
   } } }
   const module = { exports: {} }
   runInNewContext(readFileSync(manifest.main, 'utf8'), {
-    module, setTimeout, clearTimeout, TextDecoder, URL, AbortController,
+    module, process: { platform: process.platform }, setTimeout, clearTimeout, TextDecoder, URL, AbortController,
     require(id) { assert.equal(id, 'vscode'); return vscode },
   })
   await module.exports.activate({ extension, subscriptions })

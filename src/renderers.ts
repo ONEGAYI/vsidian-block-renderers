@@ -8,15 +8,23 @@ export const types = {
 export type Type = keyof typeof types
 export const ids = Object.keys(types) as Type[]
 export type Scope = 'user' | 'workspace'
+export const engines = ['portable', 'system'] as const
+export type EngineChoice = typeof engines[number]
+export const programs = ['xelatex', 'dvisvgm'] as const
+export type Program = typeof programs[number]
+export type ToolStatus = 'unconfigured' | 'available' | 'unavailable' | 'changed'
+export type ToolStates = Record<Program, ToolStatus | 'checking'>
 export const preambles = ['portablePreamble', 'systemPreamble'] as const
 export type Preamble = typeof preambles[number]
 export const maxPreamble = 16384
 export type Preferences = Record<Type, { enabled: boolean; aliases: readonly string[] }> & {
-  tikz: Record<Preamble, string>
+  tikz: Record<Preamble, string> & { engine: EngineChoice }
 }
 export interface Snapshot {
   revision: number
   runtime?: Runtime
+  tools?: ToolStates
+  toolsRevision: number
   effective: Preferences
   user: Preferences
   overrides: string[]

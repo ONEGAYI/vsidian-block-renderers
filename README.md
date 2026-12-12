@@ -24,11 +24,19 @@
 \draw[blue, thick] (0,0) circle (0.6cm);
 ```
 
-已有 `tikzpicture` 环境时直接粘贴；宏包、库和宏定义可以放在绘图指令之前。重复用到的声明可在「TikZ → 便携导言区」保存，当前工作区可以覆盖用户默认值。含 `\documentclass` 的完整文档需要系统 LaTeX，本阶段可预设系统导言区，不会自动切换或运行系统工具。见[三种输入](examples/tikz/basic.md)、[中文、数学和工作区演示](examples/tikz/chinese.md)与 [R06 验证记录](docs/research/r06.md)。
+已有 `tikzpicture` 环境时直接粘贴；宏包、库和宏定义可以放在绘图指令之前。重复用到的声明可在「TikZ → 便携导言区」保存，当前工作区可以覆盖用户默认值。见[三种输入](examples/tikz/basic.md)、[中文与数学](examples/tikz/chinese.md)和 [R06 验证记录](docs/research/r06.md)。
 
 **脱机使用**：在联网机的「资源与迁移」中点「下载全部」，无需先启用 TikZ。点「导出当前版本」或「全部导出为 ZIP」，把 ZIP 原包带到目标机，点「导入 ZIP」。有多个已安装版本时，在 TikZ 行中选定版本后点「使用此版本」。
 
 也可以直接复制资源目录内的 `tikz` 文件夹，放到目标机的资源目录下。每版只保留同版上游的 `main.js` 和 `styles.css`，例如 `tikz/0.4.0/`。更改目录不会搬走旧文件。所需本体构建和验证方式见 [R05 实装记录](docs/research/r05.md)。
+
+## 已装 TeX Live，或要画完整文档
+
+1. 在「Vsidian 设置 → 第三方组件 → Vsidian Block Renderers」展开 TikZ，选「系统 LaTeX」。只在一个项目里使用时，先切到「当前工作区」。不必下载便携包。
+2. 分别点 XeLaTeX 和 dvisvgm 的「配置」。「自动识别」只填草稿，多个结果可按版本和完整路径选择，也可手填。核对后点「保存」。两条路径只保存在执行机；「重新检测」不改路径。
+3. 返回笔记，点「允许执行」，逐项核对当前笔记和两个程序。取消时保留源码。切换引擎、保存程序路径都不等于授权。
+
+片段使用独立的「系统 LaTeX 导言区」。含 `\documentclass` 的完整文档保留自己的类与导言，只取第一页。试试[完整文档](examples/tikz/basic.md#完整文档)、[RC 滤波器](examples/tikz/circuitikz.md)和[采样折线](examples/tikz/pgfplots.md)。系统引擎需要含 V11、V12 的本体开发版和 TeX Live 2025 的对应安装文件，不能任意调用整套安装环境。见 [R07 的组合和实测范围](docs/research/r07.md)。
 
 ## 本地构建
 

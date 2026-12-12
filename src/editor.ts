@@ -15,12 +15,13 @@ defineAddonPage(publisher + '.' + name, sdk => {
   })
   const tikz = createTikz(sdk)
   const providers = { wavedrom: waveDrom, tikz: () => tikz.renderer }
-  return watch(sdk, ({ effective, runtime }) => {
-    tikz.update(effective.tikz.enabled ? runtime : undefined, effective.tikz.portablePreamble)
+  return watch(sdk, snapshot => {
+    const { effective, runtime } = snapshot
+    tikz.update(snapshot)
     for (const [key, create] of Object.entries(providers)) {
       const id = key as Type
       const current = handles.get(id)
-      if (!effective[id].enabled || (id === 'tikz' && !runtime)) {
+      if (!effective[id].enabled || (id === 'tikz' && !runtime && effective.tikz.engine !== 'system')) {
         current?.handle.dispose()
         handles.delete(id)
         continue

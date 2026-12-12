@@ -1,10 +1,10 @@
 import { defineAddonPage, type Expandable, type SettingsSdk } from 'vsidian-addon-sdk'
 import { name, publisher } from '../package.json'
 import { messages } from './messages'
-import { aliasProblem, ids, preambles, resolveAliases, types, type Scope, type Snapshot, type Type } from './renderers'
+import { aliasProblem, ids, resolveAliases, types, type Scope, type Snapshot, type Type } from './renderers'
 import { watch } from './watch'
 import { resourcePanel } from './resourcePanel'
-import { preambleControl } from './preamble'
+import { engineControl, engineStatus } from './engines'
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, className: string) {
   const element = document.createElement(tag)
@@ -39,7 +39,7 @@ defineAddonPage<SettingsSdk>(publisher + '.' + name, async sdk => {
   const render = () => {
     heading.textContent = t('types')
     for (const update of refresh) update()
-    files?.refresh(prefs().tikz.enabled)
+    files?.refresh(prefs().tikz.enabled && prefs().tikz.engine === 'portable')
   }
 
   function mount(id: Type) {
@@ -50,7 +50,6 @@ defineAddonPage<SettingsSdk>(publisher + '.' + name, async sdk => {
     const options = (): Expandable => {
       const checked = prefs()[id].enabled
       const invalid = resolveAliases(id, prefs()).errors.some(Boolean)
-      const status = state.runtime?.status
       return {
         label,
         toggle: {
@@ -61,9 +60,7 @@ defineAddonPage<SettingsSdk>(publisher + '.' + name, async sdk => {
           : invalid ? { tone: 'warning', text: messages.invalid }
           : !checked ? { tone: 'neutral', text: messages.disabled }
           : id === 'wavedrom' ? { tone: 'ready', text: messages.builtIn }
-          : !status ? { tone: 'neutral', text: messages.unavailable }
-          : { tone: status === 'ready' ? 'ready' : status === 'checking' ? 'neutral' : 'warning',
-            text: messages[status === 'invalid' ? 'invalidPack' : status] },
+          : engineStatus(state, prefs().tikz),
       }
     }
     const row = ui!.expandable(options())
@@ -72,13 +69,9 @@ defineAddonPage<SettingsSdk>(publisher + '.' + name, async sdk => {
       const engine = ui!.resource({ kind: 'bundled', label: messages.engine })
       row.content.append(engine.element)
     } else {
-      if (files) row.content.append(files.pack)
-      for (const field of preambles) {
-        const control = preambleControl(field, t, save)
-        row.content.append(control.element)
-        targets.set(control.key, control.input)
-        refresh.push(() => control.update(scope, prefs().tikz[field], state.overrides.includes(control.key)))
-      }
+      const control = engineControl(ui!, t, files?.pack, save, targets)
+      row.content.append(control.element)
+      refresh.push(() => control.update(scope, prefs().tikz, state))
     }
 
     const tags = node('div', 'br-tags')
