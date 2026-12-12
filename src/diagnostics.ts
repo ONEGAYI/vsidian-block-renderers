@@ -55,8 +55,8 @@ export function showFailure(container: HTMLElement, ctx: MountContext, code: str
   const line = origin?.kind === 'block' ? origin.line : undefined
   if (origin) {
     labels.set(container, where, zh => {
-      if (origin.kind === 'generated') return zh ? '自动包装' : 'Generated wrapper'
-      const prefix = origin.kind === 'settings' ? (zh ? '导言区 · ' : 'Preamble · ') : ''
+      if (origin.kind === 'generated') return zh ? '自动生成的文档框架' : 'Generated document wrapper'
+      const prefix = origin.kind === 'settings' ? (zh ? '设置导言区 · ' : 'Settings preamble · ') : ''
       return prefix + (zh ? '第 ' + origin.line + ' 行' : 'Line ' + origin.line)
     })
     where.style.cssText = 'margin-inline-start:8px;color:var(--vscode-descriptionForeground)'

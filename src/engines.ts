@@ -9,12 +9,15 @@ type Translate = (key: keyof typeof messages) => string
 export function engineStatus(state: Snapshot, prefs: Preferences['tikz']): Expandable['status'] {
   if (prefs.engine === 'system') {
     const { tools } = state
-    if (!tools) return { tone: 'neutral', text: messages.updateHost }
+    if (!tools) return { tone: 'neutral', text: messages.updateHostStatus }
     const tool = programs.find(name => tools[name] !== 'available')
     if (!tool) return { tone: 'ready', text: messages.toolsReady }
     if (tools[tool] === 'checking') return { tone: 'neutral', text: messages.checking }
-    if (tools[tool] === 'unavailable') return { tone: 'warning', text: messages.toolUnavailable }
-    return { tone: 'warning', text: messages[tool] }
+    if (tools[tool] === 'unavailable') return { tone: 'warning', text: messages.systemUnavailable }
+    if (tools[tool] === 'changed') {
+      return { tone: 'warning', text: tool === 'xelatex' ? messages.xelatexChanged : messages.dvisvgmChanged }
+    }
+    return { tone: 'warning', text: tool === 'xelatex' ? messages.xelatexStatus : messages.dvisvgmStatus }
   }
   const status = state.runtime?.status
   if (!status) return { tone: 'neutral', text: messages.unavailable }

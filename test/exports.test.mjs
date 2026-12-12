@@ -11,17 +11,28 @@ const request = (code, output = {}, purpose = 'markdown') => ({
   location: { version: 'v1', purpose, from: 44 }, theme: 'dark', format: 'svg',
 })
 
-async function addon(values = {}, supported = true) {
+async function addon(values = {}, supported = true, runtimeStatus) {
   const { definition } = await register()
   const active = new Map()
   const listeners = new Set()
   const dispose = []
   const channel = { handle() {} }
-  definition.setup({ channel, settings: {
+  let runtimeChanged
+  const runtimeResources = runtimeStatus ? {
+    register: () => ({ ok: true }),
+    onChanged(fn) { runtimeChanged = fn },
+    check: async () => ({
+      ok: true, value: { host: 'local', remote: false, directory: '/test',
+        versions: [{ resource: 'tikz', version: '0.4.0', status: runtimeStatus, selected: false }] },
+    }),
+  } : undefined
+  definition.setup({ channel, runtimeResources, settings: {
     registerDefinitions() {}, registerPage() {}, get: () => ({ values, sources: {} }),
     onChanged(fn) { listeners.add(fn); return { dispose: () => listeners.delete(fn) } },
   } })
-  definition.enable({ channel, pages: { registerEditor() {} }, onDispose(fn) { dispose.push(fn) },
+  if (runtimeResources) await new Promise(resolve => setImmediate(resolve))
+  definition.enable({ channel, pages: { registerEditor() {} }, runtimeResources: runtimeStatus ? { read: async () => ({ ok: false, reason: 'missing' }) } : undefined,
+    onDispose(fn) { dispose.push(fn) },
     exportConverters: {
       supportsPreflight: supported,
       register(declaration) {
@@ -37,6 +48,7 @@ async function addon(values = {}, supported = true) {
   return {
     active, close: () => dispose.forEach(fn => fn()),
     change(patch) { Object.assign(values, patch); listeners.forEach(fn => fn()) },
+    runtimeChanged,
   }
 }
 
@@ -89,6 +101,11 @@ test('同一转换会话按输出主题返回可读的静态 SVG，失败不影�
   assert.deepEqual(Object.keys(await tikz.preflight(data, signal)), [])
   assert.match((await (await tikz.createSession(signal)).convert(data, signal)).reason, /runtime/i)
   assert.equal(ran, false)
+  const over = await (await tikz.createSession(signal)).convert(request('x'.repeat(65537), {}), signal)
+  assert.ok(!over.ok && /source is too long/i.test(over.reason))
+  const damaged = await addon({}, true, 'invalid')
+  const badPack = await (await damaged.active.get('tikz').createSession(signal)).convert(data, signal)
+  assert.ok(!badPack.ok && /Damaged TikZ runtime/i.test(badPack.reason))
   await session.dispose()
   assert.equal((await session.convert(data, signal)).ok, false)
 })

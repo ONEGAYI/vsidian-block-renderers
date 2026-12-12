@@ -73,27 +73,43 @@ function setup({ settings, channel, runtimeResources, storage, tools }: Setup) {
   const perType = ids.flatMap(group => {
     const { name, alias } = types[group]
     return [
-      { group, key: group + '.enabled', title: '启用 ' + name + ' · Enable ' + name, type: 'boolean', default: true },
       {
-        group, key: group + '.aliases', title: name + ' 别名 · Aliases', type: 'array',
+        group, key: group + '.enabled', title: '启用 ' + name + ' · Enable ' + name,
+        description: '开启或关闭 ' + name + ' 代码块渲染 · Enable or disable ' + name + ' diagram rendering',
+        type: 'boolean', default: true,
+      },
+      {
+        group, key: group + '.aliases', title: name + ' 别名 · Aliases',
+        description: '额外识别的代码块语言标识（不区分大小写） · Additional code block language tags (case-insensitive)',
+        type: 'array',
         items: { kind: 'string', maxLength }, maxItems: maxAliases, default: [alias],
       },
       ...(['appearance', 'width'] as const).map(field => ({
         group, key: group + '.' + field, type: 'string', default: types[group][field],
         title: name + ' ' + messages[field]['zh-cn'] + ' · ' + messages[field].en,
+        description: field === 'appearance'
+          ? '控制图形的浅色、深色或原始配色 · Choose light, dark, editor-matched, or original colors'
+          : '超宽图形采用等比缩小还是横向滚动 · Scale wide diagrams to fit or scroll horizontally',
         enum: displayOptions[field],
         enumLabels: Object.fromEntries(displayOptions[field].map(key => [key, messages[key]])),
       })),
     ]
   })
   const definitions = [...perType, {
-    group: 'tikz' as const, key: 'tikz.engine', title: 'TikZ 渲染引擎 · Engine', type: 'string',
+    group: 'tikz' as const, key: 'tikz.engine', title: 'TikZ 渲染引擎 · TikZ rendering engine',
+    description: '选择免安装便携引擎或系统 LaTeX · Choose between the portable engine and system LaTeX',
+    type: 'string',
     default: 'portable', enum: engines, enumLabels: {
-      portable: { en: 'Portable (WASM)', 'zh-cn': '便携引擎（WASM）' }, system: { en: 'System LaTeX', 'zh-cn': '系统 LaTeX' },
+      portable: messages.portable, system: messages.system,
     },
   }, ...preambles.map(field => ({
     group: 'tikz' as const, key: 'tikz.' + field, type: 'string', default: '', multiline: true, maxLength: maxPreamble,
-    title: field === 'portablePreamble' ? '便携导言区 · Portable preamble' : '系统导言区 · System LaTeX preamble',
+    title: field === 'portablePreamble'
+      ? 'TikZ 便携导言区 · TikZ portable preamble'
+      : 'TikZ 系统 LaTeX 导言区 · TikZ system LaTeX preamble',
+    description: field === 'portablePreamble'
+      ? messages.portableInfo['zh-cn'] + ' · ' + messages.portableInfo.en
+      : messages.systemInfo['zh-cn'] + ' · ' + messages.systemInfo.en,
   }))]
   settings.registerDefinitions(definitions, ids.map(key => ({ key, title: types[key].name })))
   settings.registerPage({ entry: 'dist/settings.js', css: ['dist/settings.css'] })

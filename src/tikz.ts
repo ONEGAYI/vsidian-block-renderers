@@ -8,7 +8,7 @@ import { prepareTikz, sourceLimit, type TikzInput } from './tikzInput.mjs'
 import { systemFailure, TexFailure } from './tikzDiagnostics'
 import { systemOutput, systemRunner, type GetCache } from './system'
 import { programs, type Snapshot } from './renderers'
-import type { Engine } from './runtime'
+import type { Engine, Runtime } from './runtime'
 import { resolveAppearance, withTikzAppearance, type Palette } from './appearance.mjs'
 import { applyWidth, showDiagram } from './diagram'
 
@@ -17,6 +17,17 @@ export function createTikz(sdk: EditorSdk, labels: EditorLabels) {
   type Job = { code: string; ctx: MountContext; abort: AbortController; image?: HTMLImageElement }
   const chinese = () => sdk.locale?.get().startsWith('zh') ?? false
   const text = (key: Key) => messages[key][chinese() ? 'zh-cn' : 'en']
+  const fileLabel = (key: Key) => (zh: boolean) =>
+    messages[key][zh ? 'zh-cn' : 'en'].replace(/[。.]$/, '') + (zh ? '：' : ': ')
+  const runtimeKey = (status?: Runtime['status']): Key => {
+    switch (status) {
+      case 'invalid': return 'invalidPack'
+      case 'incompatible': return 'incompatible'
+      case 'inaccessible': return 'inaccessible'
+      case 'checking': return 'checking'
+      default: return 'missing'
+    }
+  }
   const mounted = new Map<HTMLElement, Job>()
   const snapshots = new Set<AbortController>()
   let palette: Palette = 'original'
@@ -33,13 +44,13 @@ export function createTikz(sdk: EditorSdk, labels: EditorLabels) {
     container.append(button)
   }
 
-  function fallback(container: HTMLElement, code: string, key: Key, configure?: 'runtime' | 'system' | 'tool') {
+  function fallback(container: HTMLElement, code: string, key: Key, configure?: 'runtime' | 'system' | 'tool', withFile = false) {
     labels.clear(container)
     const source = document.createElement('pre')
     source.textContent = code
     source.style.cssText = 'text-align:left;max-width:100%;width:fit-content;margin-inline:auto;overflow-x:auto'
     const label = document.createElement('strong')
-    labels.set(container, label, messages[key])
+    labels.set(container, label, withFile ? fileLabel(key) : messages[key])
     container.replaceChildren(source, label)
     const nav = sdk.settingsNavigation
     if (!configure || !nav) return
@@ -59,8 +70,9 @@ export function createTikz(sdk: EditorSdk, labels: EditorLabels) {
     const message = timeout ? messages.timeout : detail
       ? { 'zh-cn': 'TikZ 绘制失败：' + detail, en: 'TikZ: ' + detail }
       : messages.failed
-    const log = error?.log.join('\n') || error?.message || (timeout ? 'TikZJax Next · 12 s' :
-      { 'zh-cn': '未生成有效的 SVG。', en: 'No valid SVG was produced.' })
+    const log = error?.log.join('\n') || error?.message || (timeout
+      ? { 'zh-cn': '便携引擎渲染超时（超过 12 秒）。', en: 'Portable engine timed out (12 s).' }
+      : { 'zh-cn': '未生成有效的 SVG 图形。', en: 'No valid SVG diagram was produced.' })
     showFailure(container, ctx, code, labels, { message, log, origin: error?.origin, highlight: error?.message },
       () => mount(container, code, ctx))
   }
@@ -146,7 +158,9 @@ export function createTikz(sdk: EditorSdk, labels: EditorLabels) {
     const tool = programs.find(name => tools[name] !== 'available')
     if (!tool) return
     if (tools[tool] === 'checking') return 'checking'
-    return tools[tool] === 'unavailable' ? 'toolUnavailable' : tool
+    if (tools[tool] === 'unavailable') return 'toolUnavailable'
+    if (tools[tool] === 'changed') return tool === 'xelatex' ? 'xelatexChangedPrompt' : 'dvisvgmChangedPrompt'
+    return tool
   }
 
   function system(container: HTMLElement, job: Job, input: TikzInput) {
@@ -158,18 +172,18 @@ export function createTikz(sdk: EditorSdk, labels: EditorLabels) {
     if (!source) return fallback(container, code, 'noSource')
     const fileFailure = (status: ExecutionFailure, path: string) => {
       const file = container.ownerDocument.createElement('bdi')
-      file.style.cssText = 'margin-inline:8px;overflow-wrap:anywhere'
+      file.style.cssText = 'margin-inline:0 8px;overflow-wrap:anywhere'
       file.textContent = path
       if (status === 'not-found' || status === 'inaccessible') {
         const missing = status === 'not-found'
         // 首次未能读取就没有订阅。手动重试和文件恢复通知一样，只做静默复查。
         return showFailure(container, job.ctx, code, labels, {
-          file, message: missing ? messages.readMissing : messages.readFailed,
-          log: () => status + '\n' + text(missing ? 'restoreFile' : 'checkFile'),
+          file, message: fileLabel(missing ? 'readMissing' : 'readFailed'),
+          log: messages[missing ? 'fileMissingLog' : 'fileInaccessibleLog'],
         }, () => void run())
       }
       fallback(container, code, status === 'permission-required' ? 'readRequired' :
-        status === 'denied' ? 'readDenied' : status === 'too-large' ? 'readLarge' : 'readFailed')
+        status === 'denied' ? 'readDenied' : status === 'too-large' ? 'readLarge' : 'readFailed', undefined, true)
       container.append(file)
       if (status === 'permission-required' || status === 'denied') action(container, 'approveRead', run)
     }
@@ -223,8 +237,9 @@ export function createTikz(sdk: EditorSdk, labels: EditorLabels) {
     const job = { code, ctx, abort: new AbortController() }
     mounted.set(container, job)
     if (code.length > sourceLimit) return showFailure(container, ctx, code, labels, {
-      message: zh => zh ? 'TikZ：源码过长，请拆分为多个围栏。' : 'TikZ: Source too long. Split it into several blocks.',
-      log: code.length + ' / ' + sourceLimit + ' (UTF-16)',
+      message: messages.sourceTooLong,
+      log: zh => zh ? '当前 ' + code.length + ' 字符，上限 ' + sourceLimit + ' 字符'
+        : code.length + ' / ' + sourceLimit + ' characters',
     }, () => mount(container, code, ctx))
     const { runtime, effective: { tikz } } = state
     const input = prepare(code)
@@ -233,7 +248,7 @@ export function createTikz(sdk: EditorSdk, labels: EditorLabels) {
     const version = runtime?.version
     if (runtime?.status !== 'ready' || !version) {
       const status = runtime?.status ?? 'checking'
-      fallback(container, code, status === 'invalid' ? 'invalidPack' : status, status === 'checking' ? undefined : 'runtime')
+      fallback(container, code, runtimeKey(status), status === 'checking' ? undefined : 'runtime')
       return
     }
     compiling(container)
@@ -244,7 +259,8 @@ export function createTikz(sdk: EditorSdk, labels: EditorLabels) {
   // 每次弹窗和刷新只用本次取图的来源。静默预检缺权时不弹窗，也不复用挂载授权。
   async function exportSvg(code: string, _language: string, ctx?: MountContext) {
     const { runtime, effective: { tikz } } = state
-    if (!tikz.enabled || code.length > sourceLimit) throw Error(text('failed'))
+    if (!tikz.enabled) throw Error(text('disabled'))
+    if (code.length > sourceLimit) throw Error(text('sourceTooLong'))
     const input = prepare(code)
     const abort = new AbortController()
     snapshots.add(abort)
@@ -252,17 +268,37 @@ export function createTikz(sdk: EditorSdk, labels: EditorLabels) {
       if (tikz.engine === 'system') {
         const problem = toolProblem()
         if (problem) throw Error(text(problem))
-        if (!ctx?.source) throw Error(text('execution'))
+        if (!ctx?.source) throw Error(text('noSource'))
         const execute = systemRunner(sdk.renderers, ctx.source, input, abort.signal,
           () => abort.abort(), undefined, systemCache(code, ctx.source, input))
         if (!execute) throw Error(text('updateHost'))
         const { result } = await execute()
-        if (result.status === 'unavailable' || result.status === 'unconfigured') throw Error(text('toolUnavailable'))
-        if (abort.signal.aborted || result.status !== 'ok') throw Error(text('failed'))
+        if (abort.signal.aborted) throw Error(text('cancelled'))
+        if (result.status !== 'ok') {
+          if ('reference' in result && result.reference && result.status !== 'no-source') {
+            const refKey: Key = result.status === 'not-found' ? 'readMissing'
+              : result.status === 'permission-required' ? 'readRequired'
+              : result.status === 'denied' ? 'readDenied'
+              : result.status === 'too-large' ? 'readLarge' : 'readFailed'
+            throw Error(text(refKey))
+          }
+          switch (result.status) {
+            case 'permission-required': throw Error(text('execution'))
+            case 'denied':
+            case 'cancelled': throw Error(text('denied'))
+            case 'restricted': throw Error(text('restricted'))
+            case 'timeout': throw Error(text('timeout'))
+            case 'too-large': throw Error(text('readLarge'))
+            case 'no-source': throw Error(text('noSource'))
+            case 'unavailable':
+            case 'unconfigured': throw Error(text('toolUnavailable'))
+            default: throw Error(text('failed'))
+          }
+        }
         return systemOutput(result, palette)
       }
       if (input.kind === 'document') throw Error(text('document'))
-      if (runtime?.status !== 'ready' || !runtime.version) throw Error(text('missing'))
+      if (runtime?.status !== 'ready' || !runtime.version) throw Error(text(runtimeKey(runtime?.status)))
       watchSource(ctx?.source, abort)
       const svg = await portableSvg(runtime.version, input, code, ctx?.source, abort.signal, 'inline')
       if (abort.signal.aborted || !svg) throw Error(text('failed'))
