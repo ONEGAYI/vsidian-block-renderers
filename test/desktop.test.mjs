@@ -16,6 +16,9 @@ test('Windows 实装在隔离桌面中才检查 VSIX，错误退出码原样传�
   const r = missingHost({ VSIDIAN_INSTALLED_DESKTOP: '' })
   assert.equal(r.status, 1, r.stderr)
   assert.match(r.stderr, /desktop verified: VsidianTest-[a-f0-9]{32}/)
+  const station = r.stderr.match(/desktop verified: [^\r\n]+ station=([^\s]+)/)?.[1]
+  assert.ok(station, '实装前必须核对当前窗口站，不能只确认桌面名')
+  assert.notEqual(station.toLowerCase(), 'winsta0')
   assert.match(r.stderr, /Set VSIDIAN_TEST_VSCODE_PATH and VSIDIAN_VSIX/)
 })
 
