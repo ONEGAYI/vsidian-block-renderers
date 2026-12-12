@@ -1,4 +1,4 @@
-// ONEGAYI/vsidian@98213efe docs/addons/api-reference.md 的最小消费面。
+// ONEGAYI/vsidian@0c548401 docs/addons/api-reference.md 的最小消费面。
 // aliases、caseInsensitive、locale 和 revealLine 需要包含相应增量的开发版。
 declare module 'vsidian-addon-sdk' {
   type Mode = 'live' | 'reading'
@@ -123,6 +123,8 @@ declare module 'vsidian-addon-sdk' {
     }
     readonly settingsControls?: {
       readonly toolPicker?: true
+      /** 按当前装载身份定位本组件，不推断授权状态。 */
+      managePermissions?(): void
       expandable(options: Expandable): {
         element: HTMLDetailsElement
         content: HTMLElement
