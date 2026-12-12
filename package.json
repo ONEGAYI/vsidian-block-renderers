@@ -1,0 +1,56 @@
+{
+  "name": "vsidian-block-renderers",
+  "publisher": "ONEGAYI",
+  "displayName": "Vsidian Block Renderers",
+  "description": "%extension.description%",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ONEGAYI/vsidian-block-renderers.git"
+  },
+  "engines": {
+    "vscode": "^1.82.3"
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "extensionDependencies": [
+    "onegayi.vsidian"
+  ],
+  "activationEvents": [],
+  "keywords": [
+    "vsidian-addon",
+    "wavedrom"
+  ],
+  "vsidianAddon": {
+    "manifestVersion": 1,
+    "api": "^1.8.0"
+  },
+  "main": "./dist/extension.cjs",
+  "files": [
+    "dist/*.js",
+    "dist/*.cjs",
+    "dist/*.txt",
+    "package.nls*.json",
+    "examples/**"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "test:installed": "node test/smoke.mjs",
+    "vscode:prepublish": "npm run typecheck && npm run build",
+    "package": "vsce package --no-dependencies --skip-license --out dist/block-renderers.vsix"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.4",
+    "@types/vscode": "1.82.0",
+    "esbuild": "0.28.2",
+    "onml": "2.5.0",
+    "playwright": "1.62.1",
+    "typescript": "6.0.3",
+    "wavedrom": "3.11.1"
+  }
+}
