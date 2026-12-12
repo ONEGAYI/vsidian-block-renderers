@@ -1,4 +1,5 @@
 import * as vscode from 'vscode'
+import { cacheStore } from './cacheStore'
 import { observe, readEngine, type Reader } from './runtime'
 import { migration, type Migration, type Storage } from './migration'
 import { observeTools, type ToolManager } from './tools'
@@ -114,6 +115,7 @@ function setup({ settings, channel, runtimeResources, storage, tools }: Setup) {
     for (const finish of waiting) finish()
   }
   settings.onChanged(changed)
+  if (storage) channel.handle('renderers.cache', cacheStore(storage))
   if (tools) observeTools(tools, value => {
     states = value
     toolsRevision++

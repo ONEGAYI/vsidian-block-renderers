@@ -21,10 +21,20 @@ async function openSettings(t) {
       runtime: { status: 'missing' }, tools: { xelatex: 'available', dvisvgm: 'unconfigured' } }
     window.required = {}
     window.writes = []
+    window.cacheActions = []
+    window.locale = 'en'
     await factory({
       mountRoot: () => document.querySelector('main'),
+      locale: { get: () => window.locale, onChange(fn) { window.switchLocale = fn } },
       channel: { async request(topic, payload) {
         if (topic === 'resources.manage') return { ok: true, result: { ok: true, source: { mode: 'auto' } } }
+        if (topic === 'renderers.cache') {
+          cacheActions.push(payload.action)
+          if (window.fail) return { ok: false, reason: 'rejected' }
+          return { ok: true, result: payload.action === 'info'
+            ? { ok: true, bytes: 2048, count: 1, memoryBytes: 1024, diskHits: 1 }
+            : { ok: true, bytes: 0, count: 0, memoryBytes: 0, diskHits: 0 } }
+        }
         if (topic === 'renderers.watch') return payload === null ? { ok: true, result: state } : { ok: false }
         if (topic !== 'renderers.save') throw Error(topic)
         writes.push(payload)
@@ -67,6 +77,22 @@ async function openSettings(t) {
   }, SDK_BRIDGE_REGISTRY_GLOBAL)
   return page
 }
+
+test('资源与迁移显示磁盘及内存占用，切换语言后可清理；失败可重试且不调用卸载', async t => {
+  const page = await openSettings(t)
+  const cache = page.locator('.br-cache')
+  await cache.getByText(/Disk 2 KiB/).waitFor()
+  assert.match(await cache.innerText(), /Disk.*2 KiB.*Memory.*1 KiB/s)
+  await page.evaluate(() => { window.locale = 'zh-cn'; switchLocale(); window.fail = true })
+  const clear = cache.getByRole('button', { name: '清理缓存' })
+  await clear.click()
+  assert.match(await cache.innerText(), /重试/)
+  await page.evaluate(() => { window.fail = false })
+  await clear.click()
+  assert.match(await cache.innerText(), /磁盘.*0 B.*内存.*0 B/s)
+  assert.equal(await clear.isDisabled(), true)
+  assert.deepEqual(await page.evaluate(() => cacheActions), ['info', 'clear', 'clear'])
+})
 
 test('两条路线互斥：只有当前方案要求准备资源，缺程序定位到该行；工作区能恢复继承', async t => {
   const page = await openSettings(t)

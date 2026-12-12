@@ -229,6 +229,49 @@ async function resources(manager, storage) {
   } }
 }
 
+test('按组件存储实际占用清理缓存；重启读盘、同会话走内存、拒绝损坏和清理前的迟到写入', async () => {
+  const files = new Map([['runtime-source.json', 'keep'], ['other/storage.txt', 'keep']])
+  const storage = {
+    async list() {
+      return { ok: true, entries: [...files.keys()].map(path => ({ path, kind: 'file' })) }
+    },
+    async readFile(name) { return files.has(name) ? { ok: true, value: files.get(name) } : { ok: false } },
+    async writeFile(name, data) { files.set(name, data); return { ok: true } },
+    async deleteFile(name) { return { ok: files.delete(name) } },
+  }
+  const start = async () => (await resources(undefined, storage)).topics.get('renderers.cache')
+  let request = await start()
+  const key = '0'.repeat(64)
+  const svg = '<svg>采样</svg>'
+  const get = () => request({ action: 'get', key })
+  const { epoch, hit } = await get()
+  assert.equal(hit, undefined)
+  const put = () => request({ action: 'put', key, epoch, svg })
+  for (const path of ['../runtime-source.json', 'xyz', '0'.repeat(65)]) {
+    assert.equal((await request({ action: 'put', key: path, epoch, svg })).ok, false)
+  }
+  assert.equal((await put()).ok, true)
+  assert.equal((await get()).hit, 'memory')
+  assert.equal(files.size, 3)
+  request = await start()
+  const disk = await get()
+  assert.equal(disk.hit, 'disk')
+  assert.equal(disk.svg, svg)
+  const [path, content] = [...files].find(([name]) => name.startsWith('render-cache/'))
+  const info = await request({ action: 'info' })
+  assert.equal(info.bytes, Buffer.byteLength(content))
+  assert.equal(info.count, 1)
+  files.set(path, content.replace('采样', '损坏'))
+  request = await start()
+  assert.equal((await get()).svg, undefined)
+  assert.ok((await put()).ok)
+  assert.ok((await request({ action: 'clear' })).ok)
+  assert.equal((await put()).ok, false)
+  assert.equal((await request({ action: 'info' })).bytes, 0)
+  assert.equal((await get()).hit, undefined)
+  assert.deepEqual([...files.keys()], ['runtime-source.json', 'other/storage.txt'])
+})
+
 test('停用时登记完整上游清单，只检查本机；热识别备选版、移除与损坏', async () => {
   let manifests, changed
   const states = (newer, older, selected) => ({

@@ -1,7 +1,8 @@
 import { resource, type Manager, type Outcome, type State } from './runtime'
 
 export interface Storage {
-  list(): Promise<{ ok: true; entries: { path: string }[] } | { ok: false }>
+  list(directory?: string): Promise<{ ok: true; entries: { path: string; kind: 'file' | 'directory' }[] } | { ok: false }>
+  deleteFile(name: string): Promise<Outcome<null>>
   readFile(name: string): Promise<Outcome<string>>
   writeFile(name: string, content: string): Promise<Outcome<null>>
 }

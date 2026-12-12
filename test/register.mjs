@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 
@@ -23,7 +24,12 @@ export async function register(platform = process.platform, entry = manifest.mai
   const module = { exports: {} }
   runInNewContext(readFileSync(entry, 'utf8'), {
     module, process: { platform }, setTimeout, clearTimeout, TextDecoder, URL, AbortController,
-    require(id) { assert.equal(id, 'vscode'); return vscode },
+    Buffer,
+    require(id) {
+      if (id === 'node:crypto') return { createHash }
+      assert.equal(id, 'vscode')
+      return vscode
+    },
   })
   await module.exports.activate({ extension, subscriptions })
   return { definition, subscriptions, disposed: () => disposed }

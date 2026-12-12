@@ -8,6 +8,8 @@ import { showFailure } from './diagnostics'
 import { resolveAppearance, type Palette } from './appearance.mjs'
 import { applyWidth, showDiagram } from './diagram'
 import { types, type Snapshot, type Width } from './renderers'
+import { lookup, type CacheEntry } from './renderCache'
+import { devDependencies } from '../package.json'
 
 type Data = Record<string, unknown>
 
@@ -154,10 +156,14 @@ function describeError(error: unknown, zh: boolean) {
 }
 
 export function waveDrom(sdk: EditorSdk) {
+  type Job = { code: string; ctx: MountContext; abort: AbortController; image?: HTMLImageElement }
   let palette: Palette = 'light'
   let width: Width = types.wavedrom.width
-  const mounted = new Map<HTMLElement, { code: string; ctx: MountContext; image: HTMLImageElement }>()
-  sdk.onDispose(() => mounted.clear())
+  const mounted = new Map<HTMLElement, Job>()
+  sdk.onDispose(() => {
+    for (const job of mounted.values()) job.abort.abort()
+    mounted.clear()
+  })
   const renderer: Renderer = {
     rendererId: 'wavedrom',
     label: 'WaveDrom',
@@ -170,7 +176,15 @@ export function waveDrom(sdk: EditorSdk) {
     async exportSvg(code) { return renderWaveDrom(code, palette) },
 
     mount: function mount(container, code, ctx) {
+      mounted.get(container)?.abort.abort()
+      const controller = new AbortController()
+      const { signal } = controller
+      // 等待缓存时也要纳入主题更新，旧配色的迟到响应由这一轮信号拦截。
+      const job: Job = { code, ctx, abort: controller }
+      mounted.set(container, job)
       const showError = (error?: unknown) => {
+        if (signal.aborted) return
+        controller.abort()
         mounted.delete(container)
         const zh = sdk.locale?.get().startsWith('zh') ?? false
         // JSON5 2.2.3 的 SyntaxError 附带行号。图形参数错误没有位置信息。
@@ -182,16 +196,33 @@ export function waveDrom(sdk: EditorSdk) {
             ? { kind: 'block', line } : undefined,
         }, () => mount(container, code, ctx))
       }
-      try {
-        const svg = renderWaveDrom(code, palette)
-        const image = showDiagram(container, 'WaveDrom', svg, width, showError)
-        mounted.set(container, { code, ctx, image })
-      } catch (error) {
-        showError(error)
+      const paint = (entry?: CacheEntry) => {
+        if (signal.aborted) return
+        try {
+          const svg = entry?.svg ?? renderWaveDrom(code, palette)
+          job.image = showDiagram(container, 'WaveDrom', svg, width, showError)
+          job.image.onload = () => entry?.save(svg)
+        } catch (error) {
+          showError(error)
+        }
       }
+      const refs = sdk.renderers?.references
+      if (!ctx.source || !refs?.cachePartition || code.length > 128 * 1024) return paint()
+      container.replaceChildren()
+      const sub = refs.onDidInvalidate(ctx.source, () => {
+        if (signal.aborted) return
+        controller.abort()
+        mounted.delete(container)
+        container.replaceChildren()
+      })
+      signal.addEventListener('abort', () => sub.dispose(), { once: true })
+      void lookup(sdk, ctx.source, signal, {
+        engine: 'wavedrom', engineVersion: devDependencies.wavedrom, code, palette,
+      }).then(paint)
     },
 
     release(container) {
+      mounted.get(container)?.abort.abort()
       mounted.delete(container)
       container.replaceChildren()
     },
@@ -207,7 +238,7 @@ export function waveDrom(sdk: EditorSdk) {
       if (!wavedrom.enabled) return
       mounted.forEach(({ code, ctx, image }, container) => {
         if (repaint) renderer.mount(container, code, ctx)
-        else applyWidth(image, width)
+        else if (image) applyWidth(image, width)
       })
     },
   }

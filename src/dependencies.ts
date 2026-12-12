@@ -1,9 +1,35 @@
-import type { EditorSdk, ExecutionInput, ReferenceFailure, Source } from 'vsidian-addon-sdk'
+import type { DependencyChange, EditorSdk, ExecutionInput, ReferenceFailure, Source } from 'vsidian-addon-sdk'
 import type { TikzInput } from './tikzInput.mjs'
 
 type File = { name: string; reference: string }
 type References = NonNullable<NonNullable<EditorSdk['renderers']>['references']>
 const maxFiles = 127 // 另留一个位置给 main.tex
+
+// 订阅随挂载而非单次编译存活。文件删除后保留订阅，才能收到恢复通知。
+export function trackFiles(
+  refs: References, source: Source, signal: AbortSignal,
+  change: (path: string, event: DependencyChange) => void,
+) {
+  const watching = new Map<string, { dispose(): void }>()
+  function retain(files: ReadonlyMap<string, File>) {
+    for (const [path, subscription] of watching) {
+      if (files.has(path)) continue
+      watching.delete(path)
+      subscription.dispose()
+    }
+  }
+  signal.addEventListener('abort', () => retain(new Map()), { once: true })
+  return {
+    retain,
+    subscribe(path: string) {
+      if (!refs.watch || watching.has(path) || signal.aborted) return
+      const subscription = refs.watch(source, path, event => {
+        if (!signal.aborted && watching.get(path) === subscription) change(path, event)
+      })
+      watching.set(path, subscription)
+    },
+  }
+}
 
 export function externalFiles(input: TikzInput) {
   const files = new Map<string, File>()
@@ -15,39 +41,52 @@ export function externalFiles(input: TikzInput) {
 // Map 迭代会访问子图新引入的文件；相同路径只处理一次，不递归展开 TeX。
 export async function prepareFiles(
   originals: ReadonlyMap<string, File>, snapshots: ReadonlyMap<string, Uint8Array>,
-  references: References, source: Source, signal: AbortSignal,
-): Promise<{ inputs: ExecutionInput[] } | { status: ReferenceFailure; reference?: string }> {
+  references: References, source: Source, signal: AbortSignal, tracking?: ReturnType<typeof trackFiles>,
+): Promise<{ inputs: ExecutionInput[]; files: Map<string, Uint8Array>; reusable: boolean } |
+  { status: ReferenceFailure; reference?: string }> {
   const files = new Map(originals)
+  const contents = new Map<string, Uint8Array>()
   const inputs: ExecutionInput[] = []
+  let reusable = true
   let size = 0
+  function failed(status: ReferenceFailure, reference?: string) {
+    // 父图已换掉子图，即使新引用缺权，也应停掉已移除的旧订阅。
+    tracking?.retain(files)
+    return { status, reference }
+  }
   for (const file of files.values()) {
     const { reference, name } = file
-    if (files.size > maxFiles || reference.length > 32768) return { status: 'too-large' }
-    const bytes = snapshots.get(reference)
+    if (files.size > maxFiles || reference.length > 32768) return failed('too-large')
+    const snapshot = snapshots.get(reference)
     const fragment = /\.(tex|tikz)$/.test(name)
-    // 表格和位图通常不经过页面：宿主在执行时按原引用再核验并复制。
-    const read = bytes ? { status: 'allowed' as const, bytes } : fragment
-      ? await references.read(source, reference) : await references.query(source, reference)
+    // query 不能建立订阅。主动申请后再静默读，区分仅本次快照和可持续访问的文件。
+    const read = await references.read(source, reference)
     if (signal.aborted) return { status: 'expired' }
-    if (read.status !== 'allowed') return { status: read.status, reference }
-    if (!('bytes' in read)) {
-      inputs.push(file)
-      continue
+    let bytes: Uint8Array
+    if (read.status === 'allowed') {
+      tracking?.subscribe(reference)
+      bytes = read.bytes
+    } else {
+      if (read.status !== 'permission-required' || !snapshot) return failed(read.status, reference)
+      reusable = false
+      bytes = snapshot
     }
-    if ((size += read.bytes.length) > 12_000_000) return { status: 'too-large', reference }
+    if ((size += bytes.length) > 12_000_000) return failed('too-large', reference)
+    contents.set(reference, bytes)
     if (fragment) {
       let text
-      try { text = new TextDecoder('utf-8', { fatal: true }).decode(read.bytes) }
-      catch { return { status: 'inaccessible', reference } }
+      try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
+      catch { return failed('inaccessible', reference) }
       const rewritten = rewrite(text, files)
       if (rewritten !== text) {
         inputs.push({ name, text: rewritten })
         continue
       }
     }
-    inputs.push(bytes ? { name, bytes } : file)
+    inputs.push(snapshot ? { name, bytes } : file)
   }
-  return { inputs }
+  tracking?.retain(files)
+  return { inputs, files: contents, reusable }
 }
 
 // 只收集围栏和导言区中的字面文件参数，不展开宏、不猜绝对路径。

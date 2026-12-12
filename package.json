@@ -48,6 +48,7 @@
     "test:appearance": "node test/installedAppearance.mjs",
     "test:system": "node test/installedSystem.mjs",
     "test:external": "node test/installedExternal.mjs --single && node test/installedExternal.mjs",
+    "test:cache": "node test/installedCache.mjs && node test/installedExternal.mjs --changes",
     "test:runtime": "node test/installedPortable.mjs",
     "test:settings": "node test/installedSettings.mjs && node test/installedSettings.mjs --light",
     "vscode:prepublish": "npm run typecheck && npm run build",

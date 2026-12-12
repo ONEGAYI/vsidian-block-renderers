@@ -1,4 +1,4 @@
-// ONEGAYI/vsidian@1cef7c12 docs/addons/api-reference.md 的最小消费面。
+// ONEGAYI/vsidian@98213efe docs/addons/api-reference.md 的最小消费面。
 // aliases、caseInsensitive、locale 和 revealLine 需要包含相应增量的开发版。
 declare module 'vsidian-addon-sdk' {
   type Mode = 'live' | 'reading'
@@ -18,6 +18,10 @@ declare module 'vsidian-addon-sdk' {
   }
 
   interface Source { readonly id: string }
+  interface DependencyChange {
+    readonly kind: 'changed' | 'deleted' | 'inaccessible'
+    readonly visible: boolean
+  }
   interface MountContext {
     language: string
     mode: Mode
@@ -37,7 +41,7 @@ declare module 'vsidian-addon-sdk' {
   type ExecutionFailure = ReferenceFailure | 'restricted' | 'unconfigured' | 'unavailable'
     | 'timeout' | 'cancelled' | 'error' | 'limit' | 'missing-output'
   type ExecutionResult = { diagnostics: readonly Diagnostic[] } & (
-    { status: 'ok'; outputs: readonly { name: string; bytes: Uint8Array }[] } |
+    { status: 'ok'; engineKey?: string; outputs: readonly { name: string; bytes: Uint8Array }[] } |
     { status: ExecutionFailure; tool?: string; reference?: string }
   )
 
@@ -74,8 +78,13 @@ declare module 'vsidian-addon-sdk' {
         read(source: Source, reference: string): Promise<ReferenceRead>
         request(source: Source, reference: string, event: Event): Promise<ReferenceRead>
         onDidInvalidate(source: Source, listener: () => void): { dispose(): void }
+        watch?(source: Source, reference: string, listener: (change: DependencyChange) => void): { dispose(): void }
+        cachePartition?(source: Source): Promise<string | undefined>
       }
       readonly execution?: {
+        query(source: Source, tools: readonly string[]): Promise<
+          { status: 'allowed'; engineKey?: string } | { status: ExecutionFailure; tool?: string }
+        >
         run(source: Source, job: ExecutionJob, options: { signal: AbortSignal; event?: Event }): Promise<ExecutionResult>
       }
     }

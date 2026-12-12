@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { inspectWave } from './paint.mjs'
 import { launchInstalled, webviewWith } from './vscode.mjs'
@@ -84,6 +84,47 @@ async function paint(image, name) {
   return details.width
 }
 
+async function changeFiles(images, a, b) {
+  const table = id => join(dir, 'notes', id, 'points.csv')
+  const change = (id, end) => writeFileSync(table(id), points.replace('4,1', end + ',1'))
+  const widths = expected => editor.waitForFunction(values => {
+    const visible = [...document.querySelectorAll('img[alt="TikZ"]')].filter(img => img.offsetWidth)
+    return visible.length === values.length && visible.every((img, i) => img.complete && img.naturalWidth === values[i])
+  }, expected, { timeout: 45000 })
+
+  // 阅读切回实时预览后两份来源分别重挂。先确保 B 也已读完原表并出图，
+  // 否则覆盖文件会与首次快照核验竞争，测到的是读写冲突而非依赖更新。
+  await widths([a, b])
+  const first = await images.first().evaluateHandle(el => el)
+  change('B', 4)
+  await widths([a, a])
+  await paint(images.nth(1), 'B: 8 → 4')
+  assert.ok(await first.evaluate(el => el.isConnected), 'A must not be remounted when only B changes')
+  await shot('updated-b')
+  renameSync(table('B'), table('B') + '.bak')
+  await text(editor, 'TikZ file not found.').first().waitFor()
+  assert.equal(await images.count(), 1)
+  await shot('deleted')
+  renameSync(table('B') + '.bak', table('B'))
+  await widths([a, a])
+  assert.ok(await first.evaluate(el => el.isConnected))
+
+  // 先进入 A 的源码态，同时改两张图。B 已更新时 A 仍须是源码，退出后才显示新图。
+  await images.first().hover()
+  await button(editor, 'Edit source').first().click()
+  await editor.getByText('```tikz', { exact: true }).first().waitFor()
+  change('A', 8)
+  change('B', 8)
+  await widths([b])
+  assert.ok(await editor.getByText('```tikz', { exact: true }).first().isVisible())
+  await paint(images.first(), 'A editing, B restored')
+  await shot('editing')
+  await page.keyboard.press('Control+Home')
+  await widths([b, b])
+  await paint(images.first(), 'A after editing')
+  await shot('returned')
+}
+
 try {
   await (await app.browserWindow(page)).evaluate(win => { win.unmaximize(); win.setSize(1300, 1320) })
   await page.locator('[aria-label*="Vsidian"]').first().waitFor()
@@ -145,6 +186,11 @@ try {
     assert.equal(await paint(images.first(), 'reading A'), a)
     assert.equal(await paint(images.nth(1), 'reading B'), b)
     await shot('reading')
+    if (process.argv.includes('--changes')) {
+      await page.keyboard.press('F7')
+      await button(editor, 'Switch to reading view').first().waitFor()
+      await changeFiles(images, a, b)
+    }
   }
 } catch (error) {
   console.error(error)
