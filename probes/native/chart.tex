@@ -1,0 +1,16 @@
+\documentclass[border=5pt]{standalone}
+\listfiles
+\usepackage{fontspec,graphicx,pgfplots}
+\pgfplotsset{compat=1.18}
+\newfontface\han{FandolSong-Regular.otf}
+\newcommand{\signal}{{\han 采样幅度}\quad $A(t)=|x(t)|$}
+\begin{document}
+\begin{tikzpicture}
+  \begin{axis}[
+      width=8cm,height=4.8cm,xmin=0,xmax=4,ymin=0,ymax=4,
+      xtick={0,1,2,3,4},ytick={0,1,2,3,4},grid=major]
+    \addplot[teal,very thick,mark=*] table[x=t,y=a,col sep=comma]{points.csv};
+  \end{axis}
+  \input{label.tex}
+\end{tikzpicture}
+\end{document}

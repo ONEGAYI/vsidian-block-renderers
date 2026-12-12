@@ -1,0 +1,401 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { register } from './register.mjs'
+
+test('由 Vsidian 决定何时启用页面，扩展释放注册句柄', async () => {
+  const { definition, subscriptions, disposed } = await register()
+  const entries = []
+  const context = { pages: { registerEditor(page) { entries.push(page.entry) } } }
+  definition.enable(context)
+  assert.deepEqual(entries, ['dist/editor.js'])
+  subscriptions.forEach(item => item.dispose())
+  assert.ok(disposed())
+})
+
+test('停用期仍可读写设置，实时分发有效值，不用用户默认覆盖工作区', async () => {
+  const { definition } = await register()
+  const user = {}
+  const workspace = {}
+  const topics = new Map()
+  let changed
+  let defaults
+  let writes = 0
+  definition.setup({
+    channel: { handle(topic, handle) { topics.set(topic, handle) } },
+    settings: {
+      registerDefinitions(defs, groups) {
+        assert.deepEqual(Array.from(groups, g => g.key), ['tikz', 'wavedrom'])
+        for (const key of ['tikz.portablePreamble', 'tikz.systemPreamble']) {
+          const definition = defs.find(d => d.key === key)
+          assert.equal(definition?.type, 'string', key)
+          assert.ok(definition.multiline && definition.group === 'tikz')
+          assert.equal(definition.default, '')
+        }
+        defaults = Object.fromEntries(defs.map(d => [d.key, d.default]))
+      },
+      registerPage({ entry, css }) {
+        assert.equal(entry, 'dist/settings.js')
+        assert.deepEqual(Array.from(css), ['dist/settings.css'])
+      },
+      get: () => ({
+        values: { ...defaults, ...user, ...workspace },
+        userValues: user, workspaceValues: workspace,
+        sources: Object.fromEntries(Object.keys(workspace).map(key => [key, 'workspace'])),
+      }),
+      onChanged(fn) { changed = fn },
+      async update(scope, patch) {
+        writes++
+        Object.assign(scope === 'workspace' ? workspace : user, patch)
+        changed({ scope, keys: Object.keys(patch) })
+        return { ok: true }
+      },
+      async clearWorkspaceOverride(key) {
+        delete workspace[key]
+        changed({ scope: 'workspace', keys: [key] })
+        return { ok: true }
+      },
+    },
+  })
+  const read = topics.get('renderers.watch')
+  const write = topics.get('renderers.save')
+  const first = await read(null)
+  assert.equal(first.effective.tikz.enabled, true)
+  assert.equal(first.effective.wavedrom.enabled, true)
+  assert.deepEqual([...first.user.tikz.aliases], ['tikzjax'])
+  assert.deepEqual([...first.user.wavedrom.aliases], ['wavejson'])
+  const updates = [read(first.revision), read(first.revision)]
+  const override = await write({ scope: 'workspace', key: 'wavedrom.enabled', value: false })
+  assert.ok(override.ok)
+  for (const snapshot of await Promise.all(updates)) {
+    assert.equal(snapshot.effective.wavedrom.enabled, false)
+    assert.equal(snapshot.effective.tikz.enabled, true)
+    assert.equal(snapshot.user.wavedrom.enabled, true)
+    assert.deepEqual([...snapshot.overrides], ['wavedrom.enabled'])
+  }
+  const edit = (value, scope = 'user') => write({ scope, key: 'wavedrom.aliases', value })
+  for (const aliases of [['  '], ['x', ' X '], ['TIKZ'], ['TIKZJAX'], ['WAVEDROM'], ['mermaid'],
+    ['Json'], ['LATEX'], ['TeX'], ['a'.repeat(65)], Array.from({ length: 32 }, (_, n) => 'm' + n)]) {
+    assert.equal((await edit(aliases)).ok, false, JSON.stringify(aliases))
+  }
+  assert.equal(writes, 1)
+  assert.ok((await edit([' Clk '])).ok)
+  assert.deepEqual([...user['wavedrom.aliases']], ['Clk'])
+  assert.ok((await edit([], 'workspace')).ok)
+  assert.ok((await edit(['Wave'])).ok)
+  const later = await read(first.revision)
+  assert.equal(later.effective.wavedrom.enabled, false)
+  assert.deepEqual([...later.effective.wavedrom.aliases], [])
+  assert.deepEqual([...later.user.wavedrom.aliases], ['Wave'])
+  for (const key of later.overrides) assert.ok((await write({ key, scope: 'workspace', clear: true })).ok)
+  const inherited = await read(null)
+  assert.deepEqual([...inherited.effective.wavedrom.aliases], ['Wave'])
+  assert.equal(inherited.effective.wavedrom.enabled, true)
+  const key = 'tikz.portablePreamble'
+  const preset = '\\usepackage{amsmath}\n\\newcommand{\\Sample}{采样}'
+  assert.ok((await write({ scope: 'user', key, value: preset })).ok)
+  assert.ok((await write({ scope: 'workspace', key: 'tikz.systemPreamble', value: 'system' })).ok)
+  const empty = await write({ scope: 'workspace', key, value: '' })
+  assert.equal(empty.snapshot.user.tikz.portablePreamble, preset)
+  assert.equal(empty.snapshot.effective.tikz.portablePreamble, '')
+  assert.equal(empty.snapshot.effective.tikz.systemPreamble, 'system')
+  for (const value of [false, [], 'x'.repeat(16385)]) {
+    assert.equal((await write({ scope: 'workspace', key, value })).ok, false)
+  }
+  const revert = await write({ scope: 'workspace', key, clear: true })
+  assert.equal(revert.snapshot.effective.tikz.portablePreamble, preset)
+  assert.equal(revert.snapshot.user.tikz.systemPreamble, '')
+  const choice = 'tikz.engine'
+  assert.equal(defaults[choice], 'portable')
+  assert.equal(inherited.effective.tikz.engine, 'portable')
+  for (const key of ['tikz.xelatex', 'tikz.dvisvgm', choice]) {
+    assert.ok(!(await write({ key, scope: 'workspace', value: '/tmp/xelatex' })).ok)
+  }
+  const system = await write({ key: choice, scope: 'workspace', value: 'system' })
+  assert.equal(system.snapshot.user.tikz.engine, 'portable')
+  assert.equal(system.snapshot.effective.tikz.engine, 'system')
+  assert.equal(system.snapshot.effective.tikz.portablePreamble, preset)
+  assert.equal(system.snapshot.effective.tikz.systemPreamble, 'system')
+  assert.equal((await write({ key: choice, scope: 'workspace', clear: true })).snapshot.effective.tikz.engine, 'portable')
+})
+
+test('每类图独立保存四档外观和两种超宽行为，工作区可按项恢复', async () => {
+  const { definition } = await register()
+  let defs
+  const user = {}, workspace = {}, topics = new Map()
+  definition.setup({
+    channel: { handle(topic, handle) { topics.set(topic, handle) } },
+    settings: {
+      registerDefinitions(list) { defs = list }, registerPage() {}, onChanged() {},
+      get: () => ({
+        values: { ...user, ...workspace }, userValues: user,
+        sources: Object.fromEntries(Object.keys(workspace).map(key => [key, 'workspace'])),
+      }),
+      async update(scope, patch) {
+        Object.assign(scope === 'workspace' ? workspace : user, patch)
+        return { ok: true }
+      },
+      async clearWorkspaceOverride(key) { delete workspace[key]; return { ok: true } },
+    },
+  })
+  const write = topics.get('renderers.save')
+  const first = await topics.get('renderers.watch')(null)
+  for (const [id, appearance, width] of [['wavedrom', 'editor', 'scroll'], ['tikz', 'original', 'fit']]) {
+    for (const [field, initial, values] of [
+      ['appearance', appearance, ['editor', 'light', 'dark', 'original']],
+      ['width', width, ['fit', 'scroll']],
+    ]) {
+      const key = id + '.' + field
+      const def = defs.find(d => d.key === key)
+      assert.equal(def?.default, initial, key)
+      assert.equal(first.effective[id][field], initial)
+      assert.deepEqual([...def.enum], values)
+      for (const value of values) {
+        assert.ok(def.enumLabels[value].en && def.enumLabels[value]['zh-cn'])
+        const { snapshot } = await write({ key, scope: 'workspace', value })
+        assert.equal(snapshot.effective[id][field], value)
+        assert.equal(snapshot.user[id][field], initial)
+        assert.deepEqual([...snapshot.overrides], [key])
+      }
+      assert.ok(!(await write({ key, scope: 'workspace', value: 'unknown' })).ok)
+      const { snapshot } = await write({ key, scope: 'workspace', clear: true })
+      assert.equal(snapshot.effective[id][field], initial)
+    }
+  }
+  await write({ key: 'wavedrom.width', scope: 'user', value: 'fit' })
+  const { snapshot } = await write({ key: 'tikz.appearance', scope: 'workspace', value: 'dark' })
+  assert.equal(snapshot.effective.wavedrom.appearance, 'editor')
+  assert.equal(snapshot.effective.wavedrom.width, 'fit')
+  assert.equal(snapshot.effective.tikz.appearance, 'dark')
+})
+
+test('两步固定工具链只登记相对安装清单；工具状态变更时刷新，不把机器路径发给编辑器', async () => {
+  const { definition } = await register()
+  const profiles = new Map()
+  const topics = new Map()
+  let update
+  definition.setup({
+    channel: { handle(topic, handle) { topics.set(topic, handle) } },
+    settings: {
+      registerDefinitions(defs) {
+        assert.deepEqual(Array.from(defs.find(d => d.key === 'tikz.engine').enum), ['portable', 'system'])
+      },
+      registerPage() {}, get: () => ({ values: {}, sources: {} }), onChanged() {},
+    },
+    tools: {
+      register(tool, profile) { profiles.set(tool, profile); return true },
+      async check(tool) { return { tool, status: 'unconfigured' } },
+      onChanged(fn) { update = fn },
+    },
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual([...profiles.keys()], ['xelatex', 'dvisvgm'])
+  for (const { runtime, runtimePaths, windowsRuntimeAlias } of profiles.values()) {
+    assert.equal(windowsRuntimeAlias, true)
+    assert.deepEqual([...runtimePaths.TEXMFCNF], ['.', 'texmf-dist/web2c'])
+    assert.deepEqual([...runtimePaths.TEXMFROOT], ['.'])
+    assert.ok(runtime.every(file => /^(\.\.\/\.\.\/texmf[-./]|[\w-]+\.dll$)/.test(file)), '仅安装文件')
+    assert.equal(runtime.length, new Set(runtime).size)
+  }
+  const compiler = profiles.get('xelatex')
+  for (const file of ['pgfsys-dvisvgm.def', 'pgfsys-common-svg.def', 'FandolSong-Regular.otf',
+    'tikzlibrarypositioning.code.tex', 'circuitikz.sty', 'pgfplots.sty', 'amsmath.sty']) {
+    assert.ok(compiler.runtime.some(path => path.endsWith('/' + file)), file)
+  }
+  assert.deepEqual([...compiler.args], ['-no-pdf', '-no-shell-escape', '-no-parse-first-line', '-no-mktex=tex',
+    '-no-mktex=tfm', '-interaction=nonstopmode', '-halt-on-error', '-file-line-error', '-recorder', 'main.tex'])
+  assert.deepEqual([...profiles.get('dvisvgm').args], ['--no-fonts', '--no-mktexmf', '--embed-bitmaps',
+    '--page=1', '--cache=none', '--no-specials=ps', '--output=out.svg', 'main.xdv'])
+  const watch = topics.get('renderers.watch')
+  const first = await watch(null)
+  assert.deepEqual({ ...first.tools }, { xelatex: 'unconfigured', dvisvgm: 'unconfigured' })
+  const changed = watch(first.revision)
+  update({ tool: 'dvisvgm', status: 'available', path: '/secret/dvisvgm' })
+  const current = await changed
+  assert.equal(current.tools.dvisvgm, 'available')
+  assert.deepEqual({ ...first.tools }, { xelatex: 'unconfigured', dvisvgm: 'unconfigured' })
+  assert.doesNotMatch(JSON.stringify(current), /secret/)
+  const path = '/secret/dvisvgm'
+  update({ tool: 'dvisvgm', status: 'available', path, missingRuntime: 'font.map' })
+  const missing = await watch(null)
+  assert.equal(missing.tools.dvisvgm, 'unavailable', '路径正确不等于运行依赖齐全')
+  assert.doesNotMatch(JSON.stringify(missing), /secret|font\.map/)
+  update({ tool: 'dvisvgm', status: 'available', path, missingRuntime: 'next.map' })
+  const next = await watch(null)
+  assert.equal(next.toolsRevision, missing.toolsRevision + 1, '重新检测时缺项变化应通知页面')
+  update({ tool: 'dvisvgm', status: 'available', path })
+  assert.equal((await watch(null)).tools.dvisvgm, 'available')
+})
+
+async function resources(manager, storage) {
+  const { definition } = await register()
+  const topics = new Map()
+  const channel = { handle(topic, handle) { topics.set(topic, handle) } }
+  definition.setup({ channel, runtimeResources: manager, storage, settings: {
+    registerDefinitions() {}, registerPage() {}, get: () => ({ values: {}, sources: {} }), onChanged() {},
+  } })
+  await new Promise(resolve => setImmediate(resolve))
+  return { topics, enable(reader) {
+    definition.enable({ channel, pages: { registerEditor() {} }, runtimeResources: reader })
+  } }
+}
+
+test('按组件存储实际占用清理缓存；重启读盘、同会话走内存、拒绝损坏和清理前的迟到写入', async () => {
+  const files = new Map([['runtime-source.json', 'keep'], ['other/storage.txt', 'keep']])
+  const storage = {
+    async list() {
+      return { ok: true, entries: [...files.keys()].map(path => ({ path, kind: 'file' })) }
+    },
+    async readFile(name) { return files.has(name) ? { ok: true, value: files.get(name) } : { ok: false } },
+    async writeFile(name, data) { files.set(name, data); return { ok: true } },
+    async deleteFile(name) { return { ok: files.delete(name) } },
+  }
+  const start = async () => (await resources(undefined, storage)).topics.get('renderers.cache')
+  let request = await start()
+  const key = '0'.repeat(64)
+  const svg = '<svg>采样</svg>'
+  const get = () => request({ action: 'get', key })
+  const { epoch, hit } = await get()
+  assert.equal(hit, undefined)
+  const put = () => request({ action: 'put', key, epoch, svg })
+  for (const path of ['../runtime-source.json', 'xyz', '0'.repeat(65)]) {
+    assert.equal((await request({ action: 'put', key: path, epoch, svg })).ok, false)
+  }
+  assert.equal((await put()).ok, true)
+  assert.equal((await get()).hit, 'memory')
+  assert.equal(files.size, 3)
+  request = await start()
+  const disk = await get()
+  assert.equal(disk.hit, 'disk')
+  assert.equal(disk.svg, svg)
+  const [path, content] = [...files].find(([name]) => name.startsWith('render-cache/'))
+  const info = await request({ action: 'info' })
+  assert.equal(info.bytes, Buffer.byteLength(content))
+  assert.equal(info.count, 1)
+  files.set(path, content.replace('采样', '损坏'))
+  request = await start()
+  assert.equal((await get()).svg, undefined)
+  assert.ok((await put()).ok)
+  assert.ok((await request({ action: 'clear' })).ok)
+  assert.equal((await put()).ok, false)
+  assert.equal((await request({ action: 'info' })).bytes, 0)
+  assert.equal((await get()).hit, undefined)
+  assert.deepEqual([...files.keys()], ['runtime-source.json', 'other/storage.txt'])
+})
+
+test('停用时登记完整上游清单，只检查本机；热识别备选版、移除与损坏', async () => {
+  let manifests, changed
+  const states = (newer, older, selected) => ({
+    host: 'local', remote: false, directory: '/test',
+    versions: ['0.4.0', '0.3.0'].map((version, i) =>
+      ({ resource: 'tikz', version, status: i ? older : newer, selected: version === selected })),
+  })
+  let downloads = 0
+  const { topics, enable } = await resources({
+    register(list) { manifests = list; return { ok: true } },
+    onChanged(fn) { changed = fn },
+    check: async () => ({ ok: true, value: states('missing', 'missing') }),
+    download() { downloads++ },
+  })
+  assert.deepEqual(Array.from(manifests, item => item.version), ['0.4.0', '0.3.0'])
+  for (const manifest of manifests) {
+    assert.equal(manifest.resource, 'tikz')
+    assert.equal(manifest.arch, 'any')
+    assert.equal(manifest.platform, 'any')
+    assert.equal(manifest.compatible, true)
+    assert.deepEqual(Array.from(manifest.files, f => f.name), ['main.js', 'styles.css'])
+    for (const file of manifest.files) {
+      assert.match(file.sha256, /^[0-9a-f]{64}$/)
+      assert.ok(file.size >= 2000000)
+      assert.equal(manifest.sources[0].urls[file.name],
+        'https://github.com/JackVinati/tikzjax-next/releases/download/' + manifest.version + '/' + file.name)
+    }
+  }
+  const watch = topics.get('renderers.watch')
+  const first = await watch(null)
+  assert.equal(first.runtime.status, 'missing')
+  const update = watch(first.revision)
+  changed(states('invalid', 'ready', '0.3.0'))
+  assert.equal((await update).runtime.version, '0.3.0')
+  changed(states('invalid', 'missing'))
+  assert.equal((await watch(null)).runtime.status, 'invalid')
+  assert.ok(!topics.has('tikz.runtime'))
+  const calls = []
+  enable({ async read(resource, name) {
+    calls.push([resource, name])
+    return { ok: true, value: { version: '0.3.0', bytes: new Uint8Array(0) } }
+  } })
+  assert.deepEqual(calls, [])
+  const get = topics.get('tikz.runtime')
+  assert.equal(await get({ resource: 'other' }), null)
+  assert.deepEqual(calls, [])
+  assert.equal(await get('0.4.0'), null)
+  assert.ok(calls.length && calls.every(([r, n]) => r === 'tikz' && ['main.js', 'styles.css'].includes(n)))
+  assert.equal(downloads, 0)
+})
+
+test('来源只在执行机保存，拒绝非 HTTPS、凭据和工作区写入；批量任务由用户发起、可取消', async () => {
+  const files = new Map()
+  const storage = {
+    async list() { return { ok: true, entries: [...files.keys()].map(path => ({ path })) } },
+    async readFile(name) { return files.has(name) ? { ok: true, value: files.get(name) } : { ok: false } },
+    async writeFile(name, data) { files.set(name, data); return { ok: true } },
+  }
+  const calls = []
+  const ok = { ok: true, value: { host: 'ssh:test', remote: true, directory: '/test', versions: [] } }
+  const manager = {
+    register: () => ({ ok: true }), onChanged() {}, check: async () => ok,
+    async setCustomSource(value) { calls.push(value?.baseUrl); return ok },
+    async download(target, opts) {
+      assert.equal(target, undefined)
+      calls.push(opts.source)
+      opts.onProgress({ resource: 'tikz', version: '0.4.0', completed: 20, total: 100 })
+      return new Promise(resolve => opts.signal.addEventListener('abort', () => resolve({ ok: false, reason: 'cancelled' })))
+    },
+    async exportZip(target) { calls.push(target?.version ?? 'all'); return ok },
+    async openDirectory() { calls.push('open'); return ok },
+    async chooseDirectory(mode) { calls.push(mode); return ok },
+  }
+  const { topics } = await resources(manager, storage)
+  const run = topics.get('resources.manage')
+  const initial = await run({ action: 'info' })
+  assert.equal(initial.source.mode, 'auto')
+  assert.ok(initial.customSupported)
+  assert.equal(initial.state.remote, true)
+  const source = { action: 'source', mode: 'custom', baseUrl: 'https://assets.example.org/0.4.0/' }
+  for (const baseUrl of ['http://example.org', '/tmp/a', 'https://user:pwd@example.org', 'https://example.org/?secret=1',
+    'https://example.org/#trick', 'https://ex ample.org']) assert.ok(!(await run({ ...source, baseUrl })).ok)
+  assert.ok(!(await run({ ...source, scope: 'workspace' })).ok)
+  assert.equal(files.size, 0)
+  assert.deepEqual(calls, [])
+  assert.ok((await run(source)).ok)
+  const restored = (await resources(manager, storage)).topics.get('resources.manage')
+  assert.equal((await restored({ action: 'info' })).source.baseUrl, source.baseUrl)
+  assert.deepEqual(calls, [source.baseUrl, source.baseUrl])
+  const pending = restored({ action: 'download' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal((await restored({ action: 'progress' })).progress.completed, 20)
+  assert.equal((await restored({ action: 'download' })).reason, 'busy')
+  await restored({ action: 'cancel' })
+  assert.equal((await pending).reason, 'cancelled')
+  assert.equal(calls.at(-1), 'custom')
+  for (const action of ['pick', 'open', 'default', 'exportAll']) assert.ok((await restored({ action })).ok)
+  assert.deepEqual(calls.slice(-4), ['pick', 'open', 'default', 'all'])
+  assert.ok((await restored({ action: 'source', mode: 'upstream' })).ok)
+  assert.equal(calls.at(-1), undefined)
+  const unsupported = (await resources({ ...manager, setCustomSource: undefined }, storage)).topics.get('resources.manage')
+  assert.ok(!(await unsupported({ action: 'info' })).customSupported)
+  assert.ok(!(await unsupported(source)).ok)
+  for (const key of files.keys()) files.set(key, '{"mode":"custom","baseUrl":"http://bad.invalid"}')
+  const damaged = (await resources(manager, storage)).topics.get('resources.manage')
+  assert.ok(!(await damaged({ action: 'info' })).source)
+  assert.ok(!(await damaged({ action: 'download' })).ok)
+  const unreadable = (await resources(manager,
+    { ...storage, readFile: async () => ({ ok: false, reason: 'error' }) })).topics.get('resources.manage')
+  assert.ok(!(await unreadable({ action: 'info' })).source)
+  files.clear()
+  const readOnly = (await resources(manager,
+    { ...storage, writeFile: async () => ({ ok: false, reason: 'error' }) })).topics.get('resources.manage')
+  assert.ok(!(await readOnly(source)).ok)
+  assert.equal(calls.at(-1), undefined, '偏好无法持久化时撤回本次来源登记')
+  assert.equal((await readOnly({ action: 'info' })).source.mode, 'auto')
+})
