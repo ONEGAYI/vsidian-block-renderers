@@ -40,7 +40,8 @@ test('TikZ 缺包只导航；同一容器热恢复、损坏回退，不影响 Wa
     }
     const timer = window.setTimeout
     window.setTimeout = (fn, ms, ...args) => timer(fn, ms >= 8000 ? 150 : ms, ...args)
-    let dark = false, listener
+    let dark = false, listener, language = 'zh-cn', changed
+    window.language = value => { language = value; changed?.(value) }
     window.theme = value => { dark = value; listener?.({ dark }) }
     window.deliver = async (status, version, portablePreamble, systemPreamble, appearance = 'original', width = 'fit') => {
       accept({ ok: true, result: { revision: revision++, runtime: { status, version }, effective: {
@@ -51,7 +52,7 @@ test('TikZ 缺包只导航；同一容器热恢复、损坏回退，不影响 Wa
     }
     const start = factory({
       themeEnvironment: { get: () => ({ dark }), onChange(fn) { listener = fn; return () => { listener = null } } },
-      locale: { get: () => 'zh-cn' },
+      locale: { get: () => language, onChange(fn) { changed = fn; return () => { changed = undefined } } },
       channel: { request: (topic, value) => {
         if (topic === 'renderers.watch') return new Promise(resolve => { accept = resolve })
         if (topic !== 'tikz.runtime') throw Error(topic)
@@ -84,6 +85,10 @@ test('TikZ 缺包只导航；同一容器热恢复、损坏回退，不影响 Wa
   assert.equal(await block.locator('pre').textContent(), source)
   assert.equal(await block.locator('pre').evaluate(el => getComputedStyle(el).textAlign), 'left')
   assert.match(await block.innerText(), /缺少 TikZ 运行包/)
+  await page.evaluate(() => language('en'))
+  assert.match(await block.innerText(), /Missing TikZ runtime/)
+  assert.ok(await block.getByRole('button', { name: 'Go to TikZ settings' }).isVisible())
+  await page.evaluate(() => language('zh-cn'))
   await block.getByRole('button', { name: '前往 TikZ 设置' }).click()
   const [[target, toast]] = await page.evaluate(() => state().opened)
   assert.deepEqual(target, { kind: 'group', key: 'tikz' })
@@ -123,6 +128,10 @@ test('TikZ 缺包只导航；同一容器热恢复、损坏回退，不影响 Wa
   assert.deepEqual(await page.evaluate(() => hit), [3, true])
   await block.getByText('详细日志', { exact: true }).click()
   assert.match(await block.innerText(), /l\.9 \\draww/)
+  await page.evaluate(() => language('en'))
+  assert.match(await block.innerText(), /Line 3[\s\S]*Render log[\s\S]*l\.9 \\draww/)
+  assert.equal(await page.evaluate(() => tasks.created), before + 3)
+  await page.evaluate(() => language('zh-cn'))
   await page.evaluate(svg => { window.failure = { type: 'ok', id: 1, svg } }, good)
   await block.getByRole('button', { name: '重新渲染' }).click()
   assert.ok((await image.evaluate(inspectWave)).ink > 200)

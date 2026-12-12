@@ -2,6 +2,7 @@ import { defineAddonPage, type RendererHandle } from 'vsidian-addon-sdk'
 import { name, publisher } from '../package.json'
 import { resolveAliases, type Snapshot, type Type } from './renderers'
 import { watch } from './watch'
+import { editorLabels } from './diagnostics'
 import { waveDrom } from './wavedrom'
 import { createTikz } from './tikz'
 
@@ -13,7 +14,8 @@ defineAddonPage(publisher + '.' + name, sdk => {
     for (const { handle } of handles.values()) handle.dispose()
     handles.clear()
   })
-  const providers = { wavedrom: waveDrom(sdk), tikz: createTikz(sdk) }
+  const labels = editorLabels(sdk)
+  const providers = { wavedrom: waveDrom(sdk, labels), tikz: createTikz(sdk, labels) }
   let latest: Snapshot | undefined
   function update(snapshot: Snapshot) {
     providers.wavedrom.update(snapshot)

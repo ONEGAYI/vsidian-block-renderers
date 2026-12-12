@@ -33,7 +33,10 @@ async function fixture(t, appearance = 'original') {
     window.fragments = {}
     window.allowed = true
     window.grant = true
+    let lang = 'en', onLanguage
+    window.language = value => { lang = value; onLanguage?.(value) }
     await factory({
+      locale: { get: () => lang, onChange(fn) { onLanguage = fn; return () => { onLanguage = undefined } } },
       channel: { async request(topic, revision) {
         if (revision !== null) return { ok: false }
         return { ok: true, result: {
@@ -132,6 +135,60 @@ test('只转交字面表格、片段和 PNG；保留行号与路径原文，去�
   assert.equal(job.inputs[0].text.split('\n').slice(4).join('\n'), expected)
 })
 
+test('首次缺表格或暂不可读都能静默重试；补文件后出图，缺权才另行申请', async t => {
+  const { page, source, block, image } = await fixture(t)
+  const code = '\\addplot table {points.csv};'
+  await page.evaluate(text => {
+    permissions['points.csv'] = 'not-found'
+    mount(text, 'B', 'live')
+  }, code)
+  const retry = block.getByRole('button', { name: 'Render again' })
+  const log = block.getByText('Render log', { exact: true })
+  const allow = block.getByRole('button', { name: 'Allow reading' })
+  assert.match(await block.innerText(), /file not found[\s\S]*points\.csv/)
+  assert.equal(await retry.count(), 1)
+  assert.equal(await source.textContent(), code)
+  assert.equal(await block.locator('bdi').innerText(), 'points.csv')
+  await log.click()
+  assert.match(await block.locator('details').innerText(), /not-found/)
+  assert.match(await block.innerText(), /Check the reference in the source note/)
+  await page.evaluate(() => language('zh-cn'))
+  assert.match(await block.innerText(), /找不到 TikZ 引用的文件[\s\S]*points\.csv[\s\S]*重新渲染[\s\S]*详细日志[\s\S]*补回文件/)
+  assert.deepEqual(await page.evaluate(() => filesRead), ['points.csv'])
+  await page.evaluate(() => language('en'))
+  await page.evaluate(() => { permissions['points.csv'] = 'inaccessible' })
+  await retry.click()
+  assert.equal(await source.textContent(), code)
+  assert.match(await block.innerText(), /Cannot read[\s\S]*points\.csv/)
+  await log.click()
+  assert.match(await block.locator('details').innerText(), /inaccessible/)
+  assert.equal(await allow.count(), 0)
+  assert.deepEqual(await page.evaluate(() => [runs.length, reads.length, watching.size]), [0, 0, 0])
+  await page.evaluate(() => { window.permissions = {} })
+  await retry.click()
+  assert.ok((await image.evaluate(inspectWave)).ink > 100)
+  assert.deepEqual(await page.evaluate(() => [runs[0].source, runs[0].gesture, reads.length, watching.size]),
+    ['B', undefined, 0, 1])
+  await page.evaluate(() => {
+    change('points.csv', 'deleted')
+    permissions['points.csv'] = 'permission-required'
+    window.allowed = false
+  })
+  await retry.click()
+  await allow.waitFor()
+  await page.evaluate(() => language('zh-cn'))
+  assert.ok(await block.getByRole('button', { name: '允许读取' }).isVisible())
+  assert.match(await block.innerText(), /读取权限/)
+  assert.deepEqual(await page.evaluate(() => [runs.length, reads.length]), [1, 0])
+  await page.evaluate(() => language('en'))
+  await allow.click()
+  assert.deepEqual(await page.evaluate(() => reads), [['B', 'points.csv', true]])
+  assert.equal(await page.evaluate(() => runs.at(-1).gesture), undefined)
+  await block.getByRole('button', { name: 'Allow execution' }).click()
+  assert.ok((await image.evaluate(inspectWave)).ink > 100)
+  assert.equal(await page.evaluate(() => runs.at(-1).gesture), true)
+})
+
 test('只监听来源实际读取的表格、转写子图和嵌套图片；删除与不可读区分，恢复重画', async t => {
   const { page, block, image } = await fixture(t)
   await page.evaluate(() => {
@@ -177,7 +234,11 @@ test('屏外只作废，回到视口才重读；变化和编辑退场都取消�
   assert.deepEqual(await page.evaluate(() => [runs.length, filesRead.length]), [1, 1])
   await page.evaluate(() => { window.slow = true; change('a.csv') })
   await page.waitForFunction(() => !!window.finish)
+  await page.evaluate(() => language('zh-cn'))
+  assert.match(await page.locator('#block').innerText(), /正在绘制 TikZ/)
   await page.evaluate(() => { change('a.csv', 'changed', false); finish() })
+  await page.evaluate(() => language('en'))
+  assert.equal(await page.locator('#block').innerText(), '\\addplot table {a.csv};')
   assert.ok(await page.evaluate(() => aborted))
   assert.equal(await image.count(), 0)
   await page.evaluate(() => { window.finish = window.aborted = undefined; change('a.csv') })

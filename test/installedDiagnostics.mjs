@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict'
-import { cpSync, realpathSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { diagnosticSource, drawings } from './inputSamples.mjs'
 import { examples, invalid, verifyPaint } from './waveExamples.mjs'
 import { errorInView, inspectWave } from './paint.mjs'
 import { launchInstalled, webviewWith } from './vscode.mjs'
 
-const system = process.argv.includes('--system')
+const recovery = process.argv.includes('--recovery')
+const system = recovery || process.argv.includes('--system')
 const legacy = process.argv.includes('--legacy')
 const tikz = code => ['```tikz', code, '```'].join('\n')
-const note = ['# Diagnostics', examples[0].fence, invalid.fence, tikz(drawings[0].source),
-  tikz(diagnosticSource), 'End'].join('\n\n')
+const broken = recovery ? readFileSync('examples/tikz/external-data.md', 'utf8')
+  .match(/^```tikz[\s\S]*?^```/m)[0].replace(/^.*\\input\{.*\}\r?\n/m, '') : tikz(diagnosticSource)
+const note = ['# Diagnostics', examples[0].fence, invalid.fence, tikz(drawings[0].source), broken, 'End'].join('\n\n')
 const { app, page, dir } = await launchInstalled({ 'errors.md': note }, {
   customDialogs: true, theme: system ? 'Default Dark Modern' : 'Default Light Modern',
 })
@@ -35,6 +37,24 @@ async function configure(settings) {
   if (system) {
     assert.ok(bin, 'Set TEXLIVE_BIN to the trusted TeX Live 2025 binary folder')
     await settings.getByRole('radio', { name: 'System LaTeX', exact: true }).check()
+    if (recovery && process.platform === 'win32') {
+      // 占位程序只用于复核安装清单；未配置转换器，绝不批准执行占位文件。
+      const partial = join(dir, 'partial', 'bin', 'windows')
+      mkdirSync(partial, { recursive: true })
+      const path = join(partial, 'xelatex.exe')
+      writeFileSync(path, 'Not an executable')
+      await button(settings, 'Configure').first().click()
+      const field = settings.getByRole('textbox', { name: /Full path to xelatex/i })
+      await field.fill(path)
+      await button(settings, 'Save').click()
+      await field.waitFor({ state: 'hidden' })
+      await page.getByRole('tab').filter({ hasText: 'errors.md' }).click()
+      await editor.getByText(/Check the TeX Live 2025 installation/).first().waitFor()
+      assert.equal(await button(editor, 'Allow execution').count(), 0)
+      await shot('incomplete')
+      await button(editor, 'Go to system LaTeX settings').first().click()
+      settings = await webviewWith(page, 'Renderer types')
+    }
     const tools = settings.locator('.br-engine').last()
     for (const [i, name] of ['xelatex', 'dvisvgm'].entries()) {
       await button(tools, 'Configure').nth(i).click()
@@ -93,16 +113,41 @@ async function repair(index, before, after) {
   await page.keyboard.press('Control+Home')
 }
 
-try {
-  const win = await app.browserWindow(page)
-  await win.evaluate(window => { window.unmaximize(); window.setSize(1270, 1180) })
-  await page.locator('[aria-label*="Vsidian"]').first().waitFor()
-  await page.keyboard.press('F7')
-  editor = await webviewWith(page, 'Diagnostics')
-  await button(editor, 'Go to TikZ settings').first().click()
-  await configure(await webviewWith(page, 'Renderer types'))
+async function verifyRecovery() {
+  const figures = editor.locator('img[alt="TikZ"]:visible')
+  await figures.first().waitFor({ timeout: 45000 })
+  await text(editor, 'TikZ file not found.').waitFor()
+  await text(editor, 'points.csv').waitFor()
+  await text(editor, 'Render log').nth(0).click()
+  await text(editor, 'Render log').nth(1).click()
+  await editor.getByText(/Check the reference in the source note/).waitFor()
+  const circle = await figures.first().evaluateHandle(el => el)
+  await shot('missing')
+  await page.getByRole('tab').filter({ hasText: 'Vsidian Settings' }).click()
+  const settings = await webviewWith(page, 'General')
+  await text(settings, 'General').first().click()
+  await settings.locator('select').filter({ hasText: '简体中文' }).selectOption('zh-cn')
+  await text(settings, '常规').first().waitFor()
   await page.getByRole('tab').filter({ hasText: 'errors.md' }).click()
-  if (system) await approve()
+  await text(editor, '找不到 TikZ 引用的文件。').waitFor()
+  await editor.getByText(/WaveDrom：请检查 JSON/).waitFor()
+  const logs = text(editor, '详细日志')
+  assert.equal(await logs.count(), 2)
+  for (const i of [0, 1]) assert.ok(await logs.nth(i).evaluate(el => el.parentElement.open))
+  assert.ok(await circle.evaluate(el => el.isConnected), '切换语言不重画邻图')
+  await shot('missing-zh')
+  writeFileSync(join(dir, 'notes', 'points.csv'), readFileSync('examples/tikz/points.csv'))
+  await button(editor, '重新渲染').nth(1).click()
+  await figures.nth(1).waitFor({ timeout: 45000 })
+  const chart = await figures.nth(1).evaluate(inspectWave)
+  assert.ok(chart.ink > 500)
+  assert.equal(await logs.count(), 1)
+  assert.ok(await circle.evaluate(el => el.isConnected))
+  console.log('Restored points.csv:', chart.ink, 'ink; retained adjacent figure and expanded WaveDrom log')
+  await shot('restored')
+}
+
+async function verifyDiagnostics() {
   const waves = editor.locator('img[alt="WaveDrom"]:visible')
   const figures = editor.locator('img[alt="TikZ"]:visible')
   const logs = text(editor, 'Render log').filter({ visible: true })
@@ -169,6 +214,20 @@ try {
     console.log('Two invalid preambles; locate:', await locate.count())
     await shot('preamble')
   }
+}
+
+try {
+  const win = await app.browserWindow(page)
+  await win.evaluate(window => { window.unmaximize(); window.setSize(1270, 1180) })
+  await page.locator('[aria-label*="Vsidian"]').first().waitFor()
+  await page.keyboard.press('F7')
+  editor = await webviewWith(page, 'Diagnostics')
+  await button(editor, 'Go to TikZ settings').first().click()
+  await configure(await webviewWith(page, 'Renderer types'))
+  await page.getByRole('tab').filter({ hasText: 'errors.md' }).click()
+  if (system) await approve()
+  if (recovery) await verifyRecovery()
+  else await verifyDiagnostics()
 } catch (error) {
   await shot('failure')
   if (editor && !editor.isDetached()) console.log('Editor:', (await editor.locator('body').innerText()).slice(-1500))

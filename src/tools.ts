@@ -2,7 +2,7 @@ import files from './texlive.json'
 import { programs, type Program, type ToolStates, type ToolStatus } from './renderers'
 
 // V11/V12。路径由平台在执行机保存和复查，配置页外只需分发状态。
-interface State { tool: string; status: ToolStatus; path?: string }
+interface State { tool: string; status: ToolStatus; path?: string; missingRuntime?: string }
 interface Profile {
   args: string[]
   runtime: string[]
@@ -38,9 +38,10 @@ export function observeTools(manager: ToolManager, notify: (states: ToolStates) 
     const tool = programs.find(name => name === state.tool)
     if (!tool) return
     const before = current[tool]
-    if (before?.status === state.status && before.path === state.path) return
+    if (before?.status === state.status && before.path === state.path && before.missingRuntime === state.missingRuntime) return
     current[tool] = state
-    states = { ...states, [tool]: state.status }
+    // 宿主的 available 只说明程序路径已核验。编辑器不接收本机路径或清单名。
+    states = { ...states, [tool]: state.missingRuntime ? 'unavailable' : state.status }
     notify(states)
   }
   manager.onChanged(update)

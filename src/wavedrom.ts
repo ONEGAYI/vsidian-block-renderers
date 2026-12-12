@@ -4,7 +4,7 @@ import renderAny from 'wavedrom/render-any'
 import skin from 'wavedrom/skins/default.js'
 import dark from 'wavedrom/skins/dark.js'
 import stringify from 'onml/stringify.js'
-import { showFailure } from './diagnostics'
+import { showFailure, type EditorLabels } from './diagnostics'
 import { resolveAppearance, type Palette } from './appearance.mjs'
 import { applyWidth, showDiagram } from './diagram'
 import { types, type Snapshot, type Width } from './renderers'
@@ -159,7 +159,7 @@ export function describeError(error: unknown, zh: boolean) {
     : 'WaveDrom: Use one of signal, reg or assign and check the diagram settings.'
 }
 
-export function waveDrom(sdk: EditorSdk) {
+export function waveDrom(sdk: EditorSdk, labels: EditorLabels) {
   type Job = { code: string; ctx: MountContext; abort: AbortController; image?: HTMLImageElement }
   let palette: Palette = 'light'
   let width: Width = types.wavedrom.width
@@ -180,6 +180,7 @@ export function waveDrom(sdk: EditorSdk) {
     async exportSvg(code) { return renderWaveDrom(code, palette) },
 
     mount: function mount(container, code, ctx) {
+      labels.clear(container)
       mounted.get(container)?.abort.abort()
       const controller = new AbortController()
       const { signal } = controller
@@ -190,12 +191,11 @@ export function waveDrom(sdk: EditorSdk) {
         if (signal.aborted) return
         controller.abort()
         mounted.delete(container)
-        const zh = sdk.locale?.get().startsWith('zh') ?? false
         // JSON5 2.2.3 的 SyntaxError 附带行号。图形参数错误没有位置信息。
         const line = error instanceof SyntaxError && 'lineNumber' in error ? error.lineNumber : undefined
-        showFailure(container, ctx, code, zh, {
-          message: describeError(error, zh),
-          log: error instanceof Error ? error.toString() : (zh ? '无法解码 SVG。' : 'Cannot decode SVG.'),
+        showFailure(container, ctx, code, labels, {
+          message: zh => describeError(error, zh),
+          log: error instanceof Error ? error.toString() : zh => zh ? '无法解码 SVG。' : 'Cannot decode SVG.',
           origin: typeof line === 'number' && Number.isInteger(line) && line > 0 && line <= code.split('\n').length
             ? { kind: 'block', line } : undefined,
         }, () => mount(container, code, ctx))
@@ -226,6 +226,7 @@ export function waveDrom(sdk: EditorSdk) {
     },
 
     release(container) {
+      labels.clear(container)
       mounted.get(container)?.abort.abort()
       mounted.delete(container)
       container.replaceChildren()
