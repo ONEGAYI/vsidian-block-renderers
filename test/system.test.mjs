@@ -77,9 +77,9 @@ async function fixture(t) {
 test('系统弹窗不借用挂载授权，完整文档保留原文和显式颜色，撤回时丢弃迟到结果', async t => {
   const { page } = await fixture(t)
   await page.evaluate(() => send('system', undefined, undefined, undefined, 'dark'))
-  await assert.rejects(page.evaluate(text => take(text, false), documentSource))
+  await assert.rejects(page.evaluate(text => take(text, false), documentSource), /Save this note/)
   const before = await page.evaluate(() => calls.length)
-  await assert.rejects(page.evaluate(text => take(text), documentSource))
+  await assert.rejects(page.evaluate(text => take(text), documentSource), /needs permission to run/)
   assert.equal(await page.evaluate(() => calls.length), before + 1)
   assert.equal(await page.evaluate(() => subscriptions.size), 1)
   const svg = await page.evaluate(text => { window.allowed = true; return take(text) }, documentSource)
@@ -136,7 +136,8 @@ test('显式切换才请求系统执行，原来源与真实手势直达 V12；�
     window.result = { status: 'unavailable', tool: 'xelatex', diagnostics: [] }
     mount()
   })
-  assert.match(await block.innerText(), /isolation/)
+  assert.match(await block.innerText(), /completely installed and supported on this host/)
+  assert.doesNotMatch(await block.innerText(), /isolation/)
   await page.evaluate(() => { window.result = undefined })
   await page.evaluate(() => { window.hang = true; mount() })
   await page.evaluate(() => send('portable'))
@@ -149,10 +150,10 @@ test('显式切换才请求系统执行，原来源与真实手势直达 V12；�
 test('程序路径已存但缺运行依赖或执行时未就绪，提示检查安装而非重新选路径', async t => {
   const { page, block, image } = await fixture(t)
   await page.evaluate(() => send('system', 'missing', '', 'unavailable'))
-  assert.match(await block.innerText(), /Check the TeX Live 2025 installation/)
+  assert.match(await block.innerText(), /TeX Live 2025 is completely installed/)
   assert.equal(await page.evaluate(() => calls.length), 0)
   await page.evaluate(() => language('zh-cn'))
-  assert.match(await block.innerText(), /检查 TeX Live 2025 安装/)
+  assert.match(await block.innerText(), /检查 TeX Live 2025 是否安装完整/)
   await page.evaluate(() => language('en'))
   await block.getByRole('button', { name: 'Go to system LaTeX settings' }).click()
   assert.equal(await page.evaluate(() => opened.at(-1)[0].key), 'tikz.engine')
@@ -161,9 +162,13 @@ test('程序路径已存但缺运行依赖或执行时未就绪，提示检查�
     window.result = { status: 'unconfigured', tool: 'xelatex', diagnostics: [] }
     return send('system')
   })
-  assert.match(await block.innerText(), /Check the TeX Live 2025 installation/)
+  assert.match(await block.innerText(), /TeX Live 2025 is completely installed/)
   assert.doesNotMatch(await block.innerText(), /Configure the XeLaTeX path/)
-  await assert.rejects(page.evaluate(text => take(text), documentSource), /Check the TeX Live/)
+  await assert.rejects(page.evaluate(text => take(text), documentSource), /TeX Live 2025 is completely installed/)
+  await page.evaluate(() => { window.result = { status: 'restricted', diagnostics: [] } })
+  await assert.rejects(page.evaluate(text => take(text), documentSource), /Restricted Mode/)
+  await page.evaluate(() => { window.result = { status: 'timeout', diagnostics: [] } })
+  await assert.rejects(page.evaluate(text => take(text), documentSource), /took too long/)
   await page.evaluate(() => { window.result = undefined; mount() })
   assert.ok((await image.evaluate(inspectWave)).ink > 100)
 })
@@ -210,8 +215,8 @@ test('系统失败只定位 XeLaTeX 明确指向 main.tex 的正文，保留各�
   await locate.click()
   assert.deepEqual(await page.evaluate(() => hit), [3, true, true])
   for (const [text, label] of [
-    ['main.tex:8: Bad macro.', /Preamble · Line 1/],
-    ['.\\main.tex:10: Expected document.', /Generated wrapper/],
+    ['main.tex:8: Bad macro.', /Settings preamble · Line 1/],
+    ['.\\main.tex:10: Expected document.', /Generated document wrapper/],
     ['./br1.tex:13: Bad macro.\nl.13 \\broken', /Bad macro/],
     ['../other/main.tex:13: Bad macro.', /Bad macro/],
     ['main.tex:13: user log\n./br1.tex:4: Bad macro.', /TikZ/],

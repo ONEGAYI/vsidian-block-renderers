@@ -25,6 +25,10 @@ test('停用期仍可读写设置，实时分发有效值，不用用户默认�
     settings: {
       registerDefinitions(defs, groups) {
         assert.deepEqual(Array.from(groups, g => g.key), ['tikz', 'wavedrom'])
+        for (const def of defs) assert.ok(typeof def.description === 'string' && def.description.length > 0, def.key)
+        for (const key of ['tikz.engine', 'tikz.portablePreamble', 'tikz.systemPreamble']) {
+          assert.match(defs.find(d => d.key === key)?.title ?? '', /^TikZ /, key)
+        }
         for (const key of ['tikz.portablePreamble', 'tikz.systemPreamble']) {
           const definition = defs.find(d => d.key === key)
           assert.equal(definition?.type, 'string', key)

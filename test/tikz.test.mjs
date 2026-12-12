@@ -113,7 +113,7 @@ test('TikZ 缺包只导航；同一容器热恢复、损坏回退，不影响 Wa
   assert.equal(await page.evaluate(() => tasks.created), before)
   // Worker 前缀 3 行 + 用户导言 1 行 + 围栏声明 1 行 + 自动包装 2 行 + 绘图 2 行。
   const locate = block.getByRole('button', { name: '定位错误' })
-  for (const [line, label] of [[4, '导言区 · 第 1 行'], [6, '自动包装'], [9, '第 3 行']]) {
+  for (const [line, label] of [[4, '设置导言区 · 第 1 行'], [6, '自动生成的文档框架'], [9, '第 3 行']]) {
     await page.evaluate(({ line, code }) => {
       window.failure = { type: 'ok', id: 1, svg: 'partial', bodyLine: 4, line,
         firstError: 'Undefined control sequence.', log: ['TeX', '! Undefined control sequence.', 'l.' + line + ' \\draww'] }
@@ -137,15 +137,17 @@ test('TikZ 缺包只导航；同一容器热恢复、损坏回退，不影响 Wa
   assert.ok((await image.evaluate(inspectWave)).ink > 200)
   assert.equal(await page.evaluate(() => tasks.created), before + 4)
   await page.evaluate(() => { window.failure = undefined; render('x'.repeat(65537)) })
-  assert.match(await block.innerText(), /源码过长/)
+  assert.match(await block.innerText(), /源码过长.*代码块/)
   assert.equal(await locate.count(), 0)
   await block.getByText('详细日志', { exact: true }).click()
   assert.match(await block.innerText(), /65537.*65536/)
+  assert.doesNotMatch(await block.innerText(), /UTF-16/)
   assert.equal(await page.evaluate(() => tasks.created), before + 4)
   await page.evaluate(code => render(code), source)
   await page.evaluate(() => deliver('invalid'))
   assert.equal(await image.count(), 0)
   assert.match(await block.innerText(), /损坏/)
+  await assert.rejects(page.evaluate(() => popup()), /已损坏/)
   assert.deepEqual(await page.evaluate(() => state().loaded), ['0.4.0'])
   await page.evaluate(() => deliver('ready', '0.3.0'))
   await image.waitFor()
@@ -163,7 +165,10 @@ test('TikZ 缺包只导航；同一容器热恢复、损坏回退，不影响 Wa
     assert.equal(await image.count(), 0)
   }
   await page.evaluate(() => render('hang'))
-  await block.getByText(/超时/).waitFor()
+  await block.getByText(/TikZ 绘制超时/).waitFor()
+  await block.getByText('详细日志', { exact: true }).click()
+  assert.match(await block.innerText(), /便携引擎渲染超时/)
+  assert.doesNotMatch(await block.innerText(), /TikZJax Next/)
   await page.evaluate(() => render('hang'))
   await page.waitForFunction(() => tasks.created > tasks.stopped)
   await page.evaluate(() => release())

@@ -240,7 +240,11 @@ test('WaveDrom 显示原始数据和可展开的解析错误，只用当前实�
   await block.evaluate(el => renderer.mount(el, '{reg: []}', { mode: 'live', revealLine() {} }))
   assert.equal(await locate.count(), 0, '参数检查没有可信行号')
   await log.click()
-  assert.match(await block.innerText(), /TypeError: diagram/)
+  assert.match(await block.innerText(), /顶层必须且只能包含 signal、reg 或 assign/)
+  assert.doesNotMatch(await block.innerText(), /TypeError:/)
+  await page.evaluate(() => language('en'))
+  assert.match(await block.innerText(), /Top-level object must contain exactly one/)
+  await page.evaluate(() => language('zh-cn'))
   await mount(timing)
   await page.evaluate(() => { old.click(); language('en') })
   assert.equal(await page.evaluate(() => old.textContent), '重新渲染', '已替换的提示不再订阅语言变化')
@@ -270,7 +274,8 @@ test('阅读模式可直接复制折叠的 WaveDrom 日志，拒绝后能重试�
   const retry = block.getByRole('button', { name: 'Copy log', exact: true })
   await retry.press('Enter')
   assert.equal(await block.getByRole('status').innerText(), 'Copied')
-  assert.equal(await page.evaluate(() => window.copied), 'TypeError: diagram')
+  assert.match(await page.evaluate(() => window.copied), /Top-level object must contain exactly one/)
+  assert.doesNotMatch(await page.evaluate(() => window.copied), /TypeError:/)
   assert.equal(await block.locator('details[open]').count(), 0)
   assert.equal(await block.evaluate(el => el.scrollWidth), 240)
   await mount(timing)
@@ -302,6 +307,30 @@ test('仅处理一种图；无效参数、异常规模、伪造长度不能进�
   }
   await mount(timing)
   verifyPaint(examples[0], await block.locator('img').evaluate(inspectWave))
+})
+
+test('WaveDrom 按源码字符串长度而非 UTF-8 字节数限额，超长双语提示与日志均不写 KB', async t => {
+  const { page, block, mount } = await openWave(t)
+  const chineseNote = '// ' + '中'.repeat(45000) + '\n' + timing
+  assert.ok(Buffer.byteLength(chineseNote, 'utf8') > 128 * 1024 && chineseNote.length < 128 * 1024)
+  await mount(chineseNote)
+  verifyPaint(examples[0], await block.locator('img').evaluate(inspectWave))
+
+  const tooLong = '// ' + 'a'.repeat(128 * 1024) + '\n' + timing
+  await mount(tooLong)
+  await block.getByText('详细日志', { exact: true }).click()
+  const zhTitle = await block.locator('strong').innerText()
+  const zhLog = await block.locator('details').innerText()
+  assert.match(zhTitle, /源码过长.*131072 字符/)
+  assert.match(zhLog, /131072 字符上限/)
+  assert.doesNotMatch(zhTitle + '\n' + zhLog, /\bKB\b/i)
+
+  await page.evaluate(() => language('en'))
+  const enTitle = await block.locator('strong').innerText()
+  const enLog = await block.locator('details').innerText()
+  assert.match(enTitle, /Source too long.*131,072 characters/)
+  assert.match(enLog, /131,072-character limit/)
+  assert.doesNotMatch(enTitle + '\n' + enLog, /\bKB\b/i)
 })
 
 test('热改不重建提供者；停用释放、重启读取当前值，迟到响应不重复登记', async t => {

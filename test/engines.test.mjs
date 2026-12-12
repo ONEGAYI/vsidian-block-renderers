@@ -31,16 +31,19 @@ async function openSettings(t, config = {}) {
       locale: { get: () => window.locale, onChange(fn) { window.switchLocale = fn } },
       channel: { async request(topic, payload) {
         if (topic === 'resources.manage') {
-          if (payload.action !== 'info') throw Error(payload.action)
-          infoRequests++
-          const result = { ok: true, result: { ok: true, source: { mode: 'auto' } } }
-          if (config.slow) return new Promise(resolve => {
-            window.complete = async (success = true) => {
-              resolve(success ? result : { ok: false, reason: 'timeout' })
-              await new Promise(done => setTimeout(done))
-            }
-          })
-          return result
+          if (payload.action === 'info') {
+            infoRequests++
+            const result = { ok: true, result: { ok: true, source: { mode: 'auto' }, customSupported: true } }
+            if (config.slow) return new Promise(resolve => {
+              window.complete = async (success = true) => {
+                resolve(success ? result : { ok: false, reason: 'timeout' })
+                await new Promise(done => setTimeout(done))
+              }
+            })
+            return result
+          }
+          if (payload.action === 'check') return { ok: true, result: { ok: false, reason: config.checkReason ?? 'busy' } }
+          throw Error(payload.action)
         }
         if (topic === 'renderers.cache') {
           cacheActions.push(payload.action)
@@ -160,19 +163,27 @@ test('仅在宿主支持时展示中性权限管理入口；点击才跳转，�
   assert.equal(await page.evaluate(() => managed), 2)
 })
 
-test('缺运行依赖与未配置路径分开提示，旧宿主不提供无效权限按钮', async t => {
+test('缺运行依赖与未配置路径分开提示，旧宿主不提供无效权限按钮；程序更换单独提示', async t => {
   const page = await openSettings(t, { converter: 'unavailable' })
   assert.equal(await page.getByRole('button', { name: 'Manage permissions' }).count(), 0)
   await page.getByRole('radio', { name: 'System LaTeX' }).check()
-  assert.match(await page.locator('summary').first().textContent(), /Check the TeX Live 2025 installation/)
+  assert.equal(await page.locator('summary').first().textContent(), 'System LaTeX unavailable')
+  const changed = await openSettings(t, { converter: 'changed' })
+  await changed.getByRole('radio', { name: 'System LaTeX' }).check()
+  assert.equal(await changed.locator('summary').first().textContent(), 'Confirm dvisvgm path again')
 })
 
-test('资源与迁移显示磁盘及内存占用，切换语言后可清理；失败可重试且不调用卸载', async t => {
+test('资源与迁移显示磁盘及内存占用，切换语言后可清理；并发忙态单独提示且不误指运行包', async t => {
   const page = await openSettings(t)
   const cache = page.locator('.br-cache')
-  await cache.getByText(/Disk 2 KiB/).waitFor()
-  assert.match(await cache.innerText(), /Disk.*2 KiB.*Memory.*1 KiB/s)
+  await cache.getByText(/Disk 2 KB/).waitFor()
+  assert.match(await cache.innerText(), /Disk 2 KB · Memory 1 KB · Disk cache hits: 1/)
+  await page.getByRole('button', { name: 'Check again', exact: true }).click()
+  assert.match(await page.locator('.br-feedback').innerText(), /Another resource operation is already in progress/)
   await page.evaluate(() => { window.locale = 'zh-cn'; switchLocale(); window.fail = true })
+  assert.match(await cache.innerText(), /磁盘 2 KB · 内存 1 KB · 磁盘缓存命中 1 次/)
+  assert.doesNotMatch(await cache.innerText(), /:/)
+  assert.match(await page.locator('.br-feedback').innerText(), /已有其他资源任务正在进行/)
   const clear = cache.getByRole('button', { name: '清理缓存' })
   await clear.click()
   assert.match(await cache.innerText(), /重试/)
@@ -183,7 +194,7 @@ test('资源与迁移显示磁盘及内存占用，切换语言后可清理；�
   assert.deepEqual(await page.evaluate(() => cacheActions), ['info', 'clear', 'clear'])
 })
 
-test('两条路线互斥：只有当前方案要求准备资源，缺程序定位到该行；工作区能恢复继承', async t => {
+test('两条路线互斥：只有当前方案要求准备资源，缺程序定位到该行；工作区能恢复用户默认', async t => {
   const page = await openSettings(t)
   const system = page.getByRole('radio', { name: 'System LaTeX' })
   const summary = page.locator('summary').first()
@@ -192,16 +203,16 @@ test('两条路线互斥：只有当前方案要求准备资源，缺程序定�
   assert.deepEqual(await page.evaluate(() => required), { package: true, xelatex: false, dvisvgm: false })
   await system.check()
   assert.deepEqual(await page.evaluate(() => writes), [{ key: 'tikz.engine', scope: 'workspace', value: 'system' }])
-  assert.match(await summary.textContent(), /dvisvgm/)
+  assert.equal(await summary.textContent(), 'Configure dvisvgm path')
   assert.deepEqual(await page.evaluate(() => required), { package: false, xelatex: true, dvisvgm: true })
   await page.evaluate(() => locate({ kind: 'def', key: 'tikz.engine' }))
   assert.equal(await page.evaluate(() => revealed), 'dvisvgm')
-  await page.getByRole('button', { name: 'Inherit engine' }).click()
+  await page.getByRole('button', { name: 'Reset engine to user default' }).click()
   assert.ok(!await system.isChecked())
   assert.deepEqual(await page.evaluate(() => required), { package: true, xelatex: false, dvisvgm: false })
 })
 
-test('窄窗可按类型选择外观、超宽行为并恢复单项继承', async t => {
+test('窄窗可按类型选择外观、超宽行为并恢复单项用户默认', async t => {
   const page = await openSettings(t)
   await page.setViewportSize({ width: 320, height: 800 })
   const choice = name => page.getByRole('combobox', { name, exact: true })
@@ -209,9 +220,9 @@ test('窄窗可按类型选择外观、超宽行为并恢复单项继承', async
   const layout = choice('WaveDrom · Wide diagrams')
   assert.equal(await ink.count(), 1)
   assert.deepEqual(await ink.locator('option').allTextContents(),
-    ['Inherit · Original colors', 'Follow editor', 'Light', 'Dark', 'Original colors'])
+    ['Use user default · Original colors', 'Follow editor', 'Light', 'Dark', 'Original colors'])
   assert.deepEqual(await layout.locator('option').allTextContents(),
-    ['Inherit · Scroll horizontally', 'Scale to fit', 'Scroll horizontally'])
+    ['Use user default · Scroll horizontally', 'Scale to fit', 'Scroll horizontally'])
   await ink.selectOption('dark')
   await layout.selectOption('fit')
   await ink.selectOption('')

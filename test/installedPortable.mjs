@@ -144,7 +144,7 @@ try {
   const customSource = async version => {
     const select = panel().locator('select')
     await select.selectOption('custom')
-    const address = panel().getByRole('textbox', { name: 'Custom HTTPS directory' })
+    const address = panel().getByRole('textbox', { name: 'Custom HTTPS mirror URL' })
     await address.fill('http://invalid.example.org/')
     await action('Save')
     await panel().getByText(/Choose a source/).waitFor()
@@ -155,7 +155,7 @@ try {
     await shot('custom')
   }
   await customSource('0.4.0')
-  if (!versionsOnly && !copyOnly) await save('Export current version', single)
+  if (!versionsOnly && !copyOnly) await save('Export current version as ZIP', single)
   await toggle().click()
   await settings.getByText('Off', { exact: true }).waitFor()
   if (mobile) cpSync(join(mobile, '0.3.0'), join(await root(), '0.3.0'), { recursive: true })
@@ -167,7 +167,7 @@ try {
   await until(async () => /0\.3\.0 · (?:Installed|In use)/.test(await pack.innerText()), 45000)
   console.log('Two versions', await pack.innerText())
   if (!versionsOnly && !copyOnly) {
-    await save('Export all as ZIP', all)
+    await save('Export all versions as ZIP', all)
     assert.ok(statSync(all).size > 13000000)
     const damaged = join(archives, 'broken.zip')
     const data = readFileSync(single)

@@ -19,6 +19,7 @@ function failure(reason?: string): Key {
     case 'cancelled': return 'cancelled'
     case 'download-failed': return 'downloadFailed'
     case 'io': return 'io'
+    case 'busy': return 'resourceBusy'
     default: return 'operationFailed'
   }
 }
@@ -37,17 +38,20 @@ function cacheControl(sdk: SettingsSdk, panel: HTMLDetailsElement, text: (key: K
   let pending = false
   function size(bytes: number) {
     if (bytes < 1024) return bytes + ' B'
-    if (bytes < 1024 * 1024) return Math.ceil(bytes / 1024) + ' KiB'
-    return (bytes / (1024 * 1024)).toFixed(1) + ' MiB'
+    if (bytes < 1024 * 1024) return Math.ceil(bytes / 1024) + ' KB'
+    return (bytes / (1024 * 1024)).toFixed(1) + ' MB'
   }
   function render() {
     title.textContent = text('cache')
     clear.textContent = text('clearCache')
     clear.disabled = pending || !!state?.ok && !state.bytes && !state.memoryBytes
     stats.classList.toggle('br-error', !pending && !state?.ok)
+    const zh = sdk.locale?.get().startsWith('zh') ?? false
+    const hits = state?.diskHits
+      ? ' · ' + (zh ? '磁盘缓存命中 ' + state.diskHits + ' 次' : 'Disk cache hits: ' + state.diskHits)
+      : ''
     stats.textContent = pending ? text('busy') : !state?.ok ? text('cacheFailed') :
-      text('cacheDisk') + ' ' + size(state.bytes) + ' · ' + text('cacheMemory') + ' ' + size(state.memoryBytes)
-        + (state.diskHits ? ' · ' + text('diskHits') + ': ' + state.diskHits : '')
+      text('cacheDisk') + ' ' + size(state.bytes) + ' · ' + text('cacheMemory') + ' ' + size(state.memoryBytes) + hits
   }
   async function refresh(action: 'info' | 'clear') {
     if (!active || pending) return

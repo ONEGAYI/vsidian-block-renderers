@@ -115,8 +115,11 @@ function checkGraphic(node: unknown[], template: boolean, prefix: string) {
   for (const child of node) if (Array.isArray(child)) checkGraphic(child, false, prefix)
 }
 
+const sourceLimit = 128 * 1024
+const formattedSourceLimit = sourceLimit.toLocaleString('en-US')
+
 export function renderWaveDrom(code: string, appearance: Palette): string {
-  if (code.length > 128 * 1024) throw new RangeError('source')
+  if (code.length > sourceLimit) throw new RangeError('source')
   // 直接解析数据，不走 WaveDrom 的 evaSource 或 JSON5 浏览器包的动态代码回退。
   const source = parse<unknown>(code)
   checkData(source)
@@ -147,16 +150,135 @@ export function renderWaveDrom(code: string, appearance: Palette): string {
   return stringify(svg)
 }
 
+const graphicErrors = new Set(['skin', 'element', 'attribute', 'reference', 'svg', 'dimensions'])
+
+const waveDetails: Record<string, { en: string; 'zh-cn': string }> = {
+  source: {
+    en: 'WaveDrom source exceeds the ' + formattedSourceLimit + '-character limit (measured by string length).',
+    'zh-cn': 'WaveDrom 源码超过 ' + sourceLimit + ' 字符上限（按字符串长度计算）。',
+  },
+  depth: {
+    en: 'Data nesting depth exceeds the limit (32 levels).',
+    'zh-cn': '数据嵌套层数超过上限（32 层）。',
+  },
+  text: {
+    en: 'A text field exceeds the 16,384-character limit.',
+    'zh-cn': '单个文本字段超过 16,384 字符上限。',
+  },
+  nodes: {
+    en: 'Total data entries exceed the limit (8,192).',
+    'zh-cn': '数据节点总数超过上限（8,192 个）。',
+  },
+  'timing diagram too large': {
+    en: 'Expanded timing diagram exceeds the size limit (16,384 cycles).',
+    'zh-cn': '时序图展开后的周期数超过上限（16,384 格）。',
+  },
+  register: {
+    en: 'Register bit-field layout exceeds the size limit (16,384 cells).',
+    'zh-cn': '寄存器位域展开后的单元格超过上限（16,384 个）。',
+  },
+  image: {
+    en: 'Generated image dimensions exceed the maximum pixel area.',
+    'zh-cn': '生成的图形尺寸超过最大像素面积限制。',
+  },
+  number: {
+    en: 'Numbers must be finite (Infinity and NaN are not allowed).',
+    'zh-cn': '数值必须为有限数字（不支持 Infinity 或 NaN）。',
+  },
+  key: {
+    en: 'The property name "__proto__" is not allowed.',
+    'zh-cn': '不允许使用属性名 "__proto__"。',
+  },
+  root: {
+    en: 'Top-level value must be a JSON/JSON5 object ({ ... }).',
+    'zh-cn': '顶层数据必须是一个 JSON/JSON5 对象（{ ... }）。',
+  },
+  diagram: {
+    en: 'Top-level object must contain exactly one non-empty array among signal, reg, or assign, and config (if present) must be an object.',
+    'zh-cn': '顶层必须且只能包含 signal、reg 或 assign 之一（且为非空数组），若提供 config 则必须为对象。',
+  },
+  config: {
+    en: 'Timing config.hbounds must be an array of finite numbers and config.hscale must be a number.',
+    'zh-cn': '时序图 config.hbounds 必须为有限数字数组，config.hscale 必须为数字。',
+  },
+  'period/phase': {
+    en: 'Each signal lane requires a positive period and a numeric phase.',
+    'zh-cn': '信号通道的 period 必须为正数，phase 必须为数字。',
+  },
+  wave: {
+    en: 'No valid wave string was found in signal.',
+    'zh-cn': 'signal 中未找到有效的 wave 波形字符串。',
+  },
+  field: {
+    en: 'Each entry in reg must be a field object.',
+    'zh-cn': 'reg 数组中的每一项必须是对象。',
+  },
+  'bits/lanes': {
+    en: 'Register bits and lanes must be positive integers, with total bits covering all fields and lanes <= bits.',
+    'zh-cn': '寄存器 bits 和 lanes 必须为正整数，总位宽不能小于各字段位宽之和，且行数不能超过总位宽。',
+  },
+  gate: {
+    en: 'Logic gate node must be an array starting with a gate or wire name string.',
+    'zh-cn': '逻辑电路节点必须是以名称字符串开头的数组。',
+  },
+  assignment: {
+    en: 'Each top-level assign entry needs an output name and at least one input.',
+    'zh-cn': '顶层 assign 条目至少需要一个输出名称和一个输入。',
+  },
+  skin: {
+    en: 'Built-in WaveDrom skin stylesheet is invalid.',
+    'zh-cn': '内置 WaveDrom 皮肤样式表无效。',
+  },
+  element: {
+    en: 'Unsupported SVG element was blocked for safety.',
+    'zh-cn': '为保证安全，已阻止不支持的 SVG 元素。',
+  },
+  attribute: {
+    en: 'Unsupported SVG attribute or style value was blocked for safety.',
+    'zh-cn': '为保证安全，已阻止不支持的 SVG 属性或样式值。',
+  },
+  reference: {
+    en: 'External or invalid SVG href reference was blocked for safety.',
+    'zh-cn': '为保证安全，已阻止外部或无效的 SVG 链接引用。',
+  },
+  svg: {
+    en: 'WaveDrom did not produce a valid SVG root element.',
+    'zh-cn': 'WaveDrom 未生成有效的 SVG 根元素。',
+  },
+  dimensions: {
+    en: 'Generated SVG is missing valid positive width or height.',
+    'zh-cn': '生成的 SVG 缺少有效的正数宽高。',
+  },
+}
+
 export function describeError(error: unknown, zh: boolean) {
   if (error instanceof SyntaxError) return zh
     ? 'WaveDrom：请检查 JSON 或 JSON5 语法，不支持函数和表达式。'
     : 'WaveDrom: Use JSON or JSON5 data, not functions or expressions.'
-  if (error instanceof RangeError) return zh
-    ? 'WaveDrom：图形过大，请减少数据量或拆分为多个代码块。'
-    : 'WaveDrom: Diagram too large. Reduce the data or split it into several blocks.'
+  if (error instanceof RangeError) {
+    if (error.message === 'source') return zh
+      ? 'WaveDrom：源码过长（上限 ' + sourceLimit + ' 字符），请拆分为多个代码块。'
+      : 'WaveDrom: Source too long (limit: ' + formattedSourceLimit + ' characters). Split it into several code blocks.'
+    return zh
+      ? 'WaveDrom：图形过大，请减少数据量或拆分为多个代码块。'
+      : 'WaveDrom: Diagram too large. Reduce the data or split it into several code blocks.'
+  }
+  if (error instanceof TypeError && graphicErrors.has(error.message)) return zh
+    ? 'WaveDrom：包含不支持的图形元素或属性，请移除外部链接、脚本或自定义样式。'
+    : 'WaveDrom: Unsupported graphic element or attribute. Remove external links, scripts, or custom styles.'
   return zh
     ? 'WaveDrom：请使用 signal、reg 或 assign 其中一种，并检查图形参数。'
     : 'WaveDrom: Use one of signal, reg or assign and check the diagram settings.'
+}
+
+export function describeLog(error: unknown, zh: boolean) {
+  if (error instanceof SyntaxError) return error.message || error.toString()
+  if (error instanceof Error) {
+    const detail = waveDetails[error.message]
+    if (detail) return detail[zh ? 'zh-cn' : 'en']
+    return error.message || error.toString()
+  }
+  return zh ? '无法解码生成的 SVG 图形。' : 'Cannot decode the generated SVG diagram.'
 }
 
 export function waveDrom(sdk: EditorSdk, labels: EditorLabels) {
@@ -195,7 +317,7 @@ export function waveDrom(sdk: EditorSdk, labels: EditorLabels) {
         const line = error instanceof SyntaxError && 'lineNumber' in error ? error.lineNumber : undefined
         showFailure(container, ctx, code, labels, {
           message: zh => describeError(error, zh),
-          log: error instanceof Error ? error.toString() : zh => zh ? '无法解码 SVG。' : 'Cannot decode SVG.',
+          log: zh => describeLog(error, zh),
           origin: typeof line === 'number' && Number.isInteger(line) && line > 0 && line <= code.split('\n').length
             ? { kind: 'block', line } : undefined,
         }, () => mount(container, code, ctx))
@@ -211,7 +333,7 @@ export function waveDrom(sdk: EditorSdk, labels: EditorLabels) {
         }
       }
       const refs = sdk.renderers?.references
-      if (!ctx.source || !refs?.cachePartition || code.length > 128 * 1024) return paint()
+      if (!ctx.source || !refs?.cachePartition || code.length > sourceLimit) return paint()
       container.replaceChildren()
       const sub = refs.onDidInvalidate(ctx.source, () => {
         if (signal.aborted) return

@@ -66,7 +66,7 @@ try {
   editor = await webviewWith(page, 'TikZ · 离线绘图')
   await paint('reopened')
   await open()
-  await cache().getByText(/Disk hits this session: [2-9]/).waitFor()
+  await cache().getByText(/Disk cache hits: [2-9]/).waitFor()
   console.log('After reload:', await cache().innerText())
   await cache().evaluate(el => el.scrollIntoView({ block: 'center' }))
   assert.equal(await cache().evaluate(el => el.scrollWidth - el.clientWidth), 0)

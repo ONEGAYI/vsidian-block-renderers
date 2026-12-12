@@ -5,7 +5,7 @@ import { hostWorker } from './hostWorker'
 import { messages } from './messages'
 import { compile } from './portable'
 import { ids, programs, resolveAliases, types, type Preferences, type Snapshot, type Type } from './renderers'
-import { readEngine, type Reader } from './runtime'
+import { readEngine, type Reader, type Runtime } from './runtime'
 import { portableImage } from './svg'
 import { snapshotInputs, systemJob, systemOutput } from './system'
 import { prepareTikz, sourceLimit, systemDocument } from './tikzInput.mjs'
@@ -40,6 +40,16 @@ export interface ExportConverters {
   register(declaration: Declaration): { dispose(): void }
 }
 
+function runtimeStatusKey(status?: Runtime['status']): keyof typeof messages {
+  switch (status) {
+    case 'invalid': return 'invalidPack'
+    case 'incompatible': return 'incompatible'
+    case 'inaccessible': return 'inaccessible'
+    case 'checking': return 'checking'
+    default: return 'missing'
+  }
+}
+
 function systemPlan(code: string, preamble: string, palette: Palette) {
   const input = prepareTikz(code, preamble)
   return externalFiles(systemDocument(withTikzAppearance(input, palette)))
@@ -60,12 +70,13 @@ function converter(
     const code = target.source
     const colors = palette(request)
     if (id === 'wavedrom') return ok(renderWaveDrom(code, colors))
-    if (code.length > sourceLimit) return fail('readLarge')
+    if (code.length > sourceLimit) return fail('sourceTooLong')
     if (tikz.engine === 'system') {
       const { files, document } = systemPlan(code, tikz.systemPreamble, colors)
       const result = await prepareFiles(files, new Map(), ref => output.read(ref), signal)
       if (!('inputs' in result)) return fail(result.status === 'not-found' ? 'readMissing' :
-        result.status === 'denied' || result.status === 'permission-required' ? 'readDenied' : 'readFailed')
+        result.status === 'denied' || result.status === 'permission-required' ? 'readDenied' :
+        result.status === 'too-large' ? 'readLarge' : 'readFailed')
       signal.throwIfAborted()
       const job = systemJob(document, snapshotInputs(result.inputs, result.files))
       const run = await output.run(job)
@@ -76,6 +87,7 @@ function converter(
         case 'denied': return fail('denied')
         case 'timeout':
         case 'restricted': return fail(run.status)
+        case 'too-large': return fail('readLarge')
         case 'unavailable':
         case 'unconfigured': return fail('toolUnavailable')
         default: return fail('failed')
@@ -83,9 +95,9 @@ function converter(
     }
     const input = withTikzAppearance(prepareTikz(code, tikz.portablePreamble), colors)
     if (input.kind === 'document') return fail('document')
-    const version = snapshot().runtime?.version
-    if (!reader || !version) return fail('missing')
-    const engine = await readEngine(reader, version)
+    const runtime = snapshot().runtime
+    if (!reader || runtime?.status !== 'ready' || !runtime.version) return fail(runtimeStatusKey(runtime?.status))
+    const engine = await readEngine(reader, runtime.version)
     if (!engine) return fail('inaccessible')
     const svg = await compile(engine, input, signal, hostWorker)
     return ok(portableImage(svg, engine.fonts, colors))

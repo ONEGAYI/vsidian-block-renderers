@@ -64,7 +64,7 @@ defineAddonPage<SettingsSdk>(publisher + '.' + name, sdk => {
           checked, label: { en: 'Enable ' + label, 'zh-cn': '启用 ' + label + ' 渲染' },
           onChange: value => { void save(enabledKey, value) },
         },
-        status: failed ? { tone: 'warning', text: messages.saveFailed }
+        status: failed ? { tone: 'warning', text: messages.saveFailedStatus }
           : invalid ? { tone: 'warning', text: messages.invalid }
           : !checked ? { tone: 'neutral', text: messages.disabled }
           : id === 'wavedrom' ? { tone: 'ready', text: messages.builtIn }

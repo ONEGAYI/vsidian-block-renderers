@@ -99,7 +99,7 @@ async function configure(session, editor, importZip) {
       await text(settings, 'Saved.').last().waitFor()
     }
     assert.equal(await field.inputValue(), preamble(label))
-    await button(settings, 'Inherit portable preamble').waitFor()
+    await button(settings, 'Reset portable preamble to user default').waitFor()
   }
   await page.keyboard.press('Control+w')
 }
@@ -200,7 +200,7 @@ async function checkMixed() {
   const settings = await addonSettings(page)
   await text(settings, 'Resources & migration').click()
   const cache = settings.locator('.br-cache')
-  await cache.getByText(/Disk hits this session: 2$/).waitFor()
+  await cache.getByText(/Disk cache hits: 2$/).waitFor()
   console.log('Reloaded mixed.md:', await cache.innerText())
   await cache.scrollIntoViewIfNeeded()
   await shot(session, 'cache')

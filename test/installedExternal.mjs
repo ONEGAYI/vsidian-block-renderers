@@ -190,7 +190,7 @@ try {
     assert.equal(await images.count(), 0)
     await shot('pending')
     await approveRead('label.tex', 'Cancel')
-    await text(editor, 'File access was not approved.').waitFor()
+    await text(editor, 'File access for TikZ was not approved:').waitFor()
     assert((await editor.locator('body').innerText()).includes('\\input{../data/label.tex}'))
     await approveRead('label.tex', 'Always allow this file')
     await approveRead('key.png', 'Allow once')
