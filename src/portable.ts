@@ -2,18 +2,37 @@ import type { Engine } from './runtime'
 import { inputOrigin, type TikzInput } from './tikzInput.mjs'
 import { TexFailure } from './tikzDiagnostics'
 
-// 每个 Worker 独占一个 WASM 堆。由页面串行调度，单图完成、取消或超时即销毁。
-export function compile(engine: Engine, input: TikzInput, signal: AbortSignal): Promise<string> {
+interface Reply {
+  type: string; id: number; svg: string; firstError?: string; message: string
+  line?: number; bodyLine?: number; log?: string[]
+}
+
+export type SpawnWorker = (code: string, message: (reply: Reply) => void, fail: () => void) => {
+  postMessage(data: unknown): void
+  terminate(): void
+}
+
+const browserWorker: SpawnWorker = (code, message, fail) => {
+  const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))
+  try {
+    const worker = new Worker(url)
+    worker.onerror = e => { e.preventDefault(); fail() }
+    worker.onmessageerror = fail
+    worker.onmessage = ({ data }) => message(data)
+    return worker
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+// 每个 Worker 独占一个 WASM 堆。单图完成、取消或超时即销毁。
+export function compile(
+  engine: Engine, input: TikzInput, signal: AbortSignal, spawn: SpawnWorker = browserWorker,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     if (signal.aborted || input.kind === 'document') return reject()
-    const url = URL.createObjectURL(new Blob([engine.worker], { type: 'text/javascript' }))
-    let worker: Worker
-    try {
-      worker = new Worker(url)
-    } finally {
-      URL.revokeObjectURL(url)
-    }
     const abort = () => finish()
+    const worker = spawn(engine.worker, receive, abort)
     const timer = setTimeout(() => finish(undefined, 'timeout'), 12000)
     function finish(svg?: string, reason?: 'timeout' | TexFailure) {
       clearTimeout(timer)
@@ -23,9 +42,7 @@ export function compile(engine: Engine, input: TikzInput, signal: AbortSignal): 
       else reject(reason)
     }
     signal.addEventListener('abort', abort, { once: true })
-    worker.onerror = e => { e.preventDefault(); finish() }
-    worker.onmessageerror = abort
-    worker.onmessage = ({ data }) => {
+    function receive(data: Reply) {
       if (data.type === 'ready') {
         worker.postMessage({ type: 'render', id: 1, source: input.source, options: { wrap: 'never', captureLog: true } })
       } else if (data.type === 'error' || data.type === 'ok' && data.firstError) {

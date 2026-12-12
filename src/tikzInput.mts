@@ -1,4 +1,5 @@
 // 两种引擎共用的片段语义。行号均从 1 开始，映射只覆盖实际写入的行。
+export const sourceLimit = 65536
 export type Origin = { kind: 'block' | 'settings'; line: number } | { kind: 'generated' }
 export interface TikzInput {
   kind: 'commands' | 'picture' | 'preamble' | 'document'

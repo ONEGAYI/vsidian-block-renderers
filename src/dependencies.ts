@@ -1,4 +1,4 @@
-import type { DependencyChange, EditorSdk, ExecutionInput, ReferenceFailure, Source } from 'vsidian-addon-sdk'
+import type { DependencyChange, EditorSdk, ExecutionInput, ReferenceFailure, ReferenceRead, Source } from 'vsidian-addon-sdk'
 import type { TikzInput } from './tikzInput.mjs'
 
 type File = { name: string; reference: string }
@@ -41,7 +41,7 @@ export function externalFiles(input: TikzInput) {
 // Map 迭代会访问子图新引入的文件；相同路径只处理一次，不递归展开 TeX。
 export async function prepareFiles(
   originals: ReadonlyMap<string, File>, snapshots: ReadonlyMap<string, Uint8Array>,
-  references: References, source: Source, signal: AbortSignal, tracking?: ReturnType<typeof trackFiles>,
+  readFile: (reference: string) => Promise<ReferenceRead>, signal: AbortSignal, tracking?: ReturnType<typeof trackFiles>,
 ): Promise<{ inputs: ExecutionInput[]; files: Map<string, Uint8Array>; reusable: boolean } |
   { status: ReferenceFailure; reference?: string }> {
   const files = new Map(originals)
@@ -60,7 +60,7 @@ export async function prepareFiles(
     const snapshot = snapshots.get(reference)
     const fragment = /\.(tex|tikz)$/.test(name)
     // query 不能建立订阅。主动申请后再静默读，区分仅本次快照和可持续访问的文件。
-    const read = await references.read(source, reference)
+    const read = await readFile(reference)
     if (signal.aborted) return { status: 'expired' }
     let bytes: Uint8Array
     if (read.status === 'allowed') {

@@ -61,6 +61,15 @@
 
 见 [R11 两种引擎的实装验证](docs/research/r11.md)。
 
+## 把图带到别处
+
+在实时预览里右键一张图。要贴到报告，选「复制图片」；要编辑矢量图，选「复制 SVG 源码」；想带走原来的绘图指令，选「复制源码」即可取得围栏内的原文。也可以在图表弹窗中把单张图另存为 **SVG 或 PNG**。
+
+- **导出通用 Markdown**：导出工作区或文件夹时，Vsidian 默认把两类图转成可独立打开的 SVG。若「图形格式」首选 PNG，组件仍提供 SVG，导出日志会提示格式回退。想保留围栏，在「Vsidian 设置 → 导出」关闭「转换嵌入图稿和组件图形代码块」；Mermaid 由「渲染 Mermaid」单独控制。只导出当前笔记时，图形都保留源码。
+- **导出 PDF**：主文或嵌入笔记中的图都按实际来源转换。使用系统 LaTeX 时，PDF 和目录导出会集中列出所需的文件和程序。只勾选本次允许的项目；未获授权或绘制失败的图保留源码并提示，其他图仍会导出。
+
+这些操作需要含对应输出服务的 Vsidian 开发版。复验见 [R12 单图与 Markdown](docs/research/r12.md)和 [R13 PDF](docs/research/r13.md)。
+
 ## 本地构建
 
 使用 Node 24、npm 11 和已加入 PATH 的 `vsce`（本次使用 3.9.1）。本机没有 Playwright 对应浏览器时，在安装依赖后运行 `npx playwright install chromium --only-shell`。
@@ -72,6 +81,8 @@ npm run package
 ```
 
 产物为 `dist/block-renderers.vsix`。先安装匹配的 Vsidian，再安装组件；隔离实装测试见 [R02 编辑与引用](docs/research/r02.md)和 [R03 三类图与错误隔离](docs/research/r03.md)。
+
+按 R12、R13 的环境说明备好测试宿主、运行包和 XeLaTeX。用 `npm run test:images` 检查单图，用 `npm run test:markdown` 检查通用 Markdown。PDF 分别运行 `node test/installedPdf.mjs`（便携）与 `node test/installedPdf.mjs --system`（系统）。
 
 ## 换一个围栏标识
 

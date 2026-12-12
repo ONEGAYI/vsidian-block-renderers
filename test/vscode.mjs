@@ -24,7 +24,7 @@ export async function webviewWith(page, text) {
 
 // 使用单独的 profile 和扩展目录。安装与启动均不指向用户的 VS Code 数据。
 export async function launchInstalled(notes, {
-  theme = 'Default Dark Modern', customDialogs = false, testPath, singleFile = false,
+  theme = 'Default Dark Modern', customDialogs = false, testPath, singleFile = false, keybindings = [],
 } = {}) {
   ensureTestDesktop()
   const executablePath = process.env.VSIDIAN_TEST_VSCODE_PATH
@@ -41,7 +41,7 @@ export async function launchInstalled(notes, {
   for (const [name, text] of Object.entries(files)) writeFileSync(join(workspace, name), text)
   writeFileSync(join(profile, 'User/settings.json'), JSON.stringify({
     // 授权用真实 VS Code 确认框；测试只操作隔离窗口内可见的按钮。
-    ...(customDialogs ? { 'window.dialogStyle': 'custom' } : {}),
+    ...(customDialogs ? { 'window.dialogStyle': 'custom', 'files.simpleDialog.enable': true } : {}),
     'workbench.colorTheme': theme,
     'workbench.startupEditor': 'none',
     'workbench.editorAssociations': { '*.md': 'onegayi.vsidian.editor' },
@@ -52,6 +52,7 @@ export async function launchInstalled(notes, {
     { key: 'f6', command: 'onegayi.vsidian.mode.toReading' },
     { key: 'f7', command: 'onegayi.vsidian.mode.toLive' },
     { key: 'f8', command: 'onegayi.vsidian.openSettings' },
+    ...keybindings,
   ]))
   const args = ['--user-data-dir', profile, '--extensions-dir', join(dir, 'extensions')]
   const env = { ...process.env }
