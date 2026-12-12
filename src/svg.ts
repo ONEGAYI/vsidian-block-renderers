@@ -10,6 +10,11 @@ const attributes = new Set(('version viewBox width height preserveAspectRatio id
   'stroke-linecap stroke-linejoin stroke-miterlimit stroke-opacity fill fill-rule fill-opacity opacity color ' +
   'gradientTransform gradientUnits offset stop-color stop-opacity clip-path clip-rule clipPathUnits ' +
   'patternUnits patternTransform patternContentUnits markerWidth markerHeight marker-end orient refX refY').split(' '))
+const paintServers = ['linearGradient', 'radialGradient', 'pattern']
+const linkTargets = new Map([
+  ['href', ['path']], ['xlink:href', ['path']], ['clip-path', ['clipPath']],
+  ['fill', paintServers], ['stroke', paintServers], ['marker-end', ['marker']],
+])
 
 // dvisvgm 的 raw special 能写任意 XML。只接受静态绘制子集，拒绝脚本、外部资源、
 // 未识别的命名空间和 CSS。正文只用隔离图片，弹窗拿校验后的完整 SVG。
@@ -51,6 +56,8 @@ function picture(svg: string, palette: Palette, fonts?: Engine['fonts'], target:
   const root = doc.documentElement
   if (root.localName !== 'svg' || (!fonts && root.textContent?.trim())) throw Error()
   const used = new Set<string>()
+  const ids = new Map<string, { name: string; id: string }>()
+  const links: { attr: Attr; key: string }[] = []
   for (const element of Array.from(doc.getElementsByTagName('*'))) {
     const name = element.localName
     const linked = !fonts && (name === 'use' || name === 'image')
@@ -63,15 +70,40 @@ function picture(svg: string, palette: Palette, fonts?: Engine['fonts'], target:
         if (href) throw Error()
         href = true
         const url = attr.value
-        if (name === 'image' ? !embeddedPng(url)
-          : !/^#[\w.-]+$/.test(url) || doc.getElementById(url.slice(1))?.localName !== 'path') throw Error()
+        if (name === 'image') {
+          if (!embeddedPng(url)) throw Error()
+        } else {
+          if (!url.startsWith('#')) throw Error()
+          links.push({ attr, key: url.slice(1) })
+        }
         continue
       }
-      if (!fonts && /VsdRender|VsidianRun|vsidian-run-/i.test(attr.value)) throw Error()
-      if (!attributes.has(attr.name) || !safeValue(attr.value)) throw Error()
+      if (!attributes.has(attr.name)) throw Error()
+      // 系统工具输出的名字可以来自任意安装环境。仅保留图内唯一身份，
+      // 统一重命名，不按工具或宿主的临时目录名判断合法性。
+      if (!fonts && attr.name === 'id') {
+        if (!/^[\p{L}\p{N}\p{M}_.-]+$/u.test(attr.value) || ids.has(attr.value)) throw Error()
+        const id = 'br-svg-' + ids.size
+        ids.set(attr.value, { name, id })
+        attr.value = id
+        continue
+      }
+      if (!fonts && attr.value.includes('url(')) {
+        const key = /^url\(#([^)]+)\)$/.exec(attr.value)?.[1]
+        if (!key) throw Error()
+        links.push({ attr, key })
+        continue
+      }
+      if (!safeValue(attr.value)) throw Error()
       if (fonts && attr.name === 'font-family' && Object.hasOwn(fonts, attr.value)) used.add(attr.value)
     }
     if (linked && !href) throw Error()
+  }
+  // dvisvgm 可以先引用再定义。禁止悬空引用、引用到图外或将轮廓作剪裁等类型混用。
+  for (const { attr, key } of links) {
+    const target = ids.get(key)
+    if (!target || !linkTargets.get(attr.name)?.includes(target.name)) throw Error()
+    attr.value = attr.value.startsWith('#') ? '#' + target.id : 'url(#' + target.id + ')'
   }
   // 只把本图用到的锁版 WOFF2 写进 SVG 图片文档；不放宽编辑器 font-src。
   if (fonts && used.size) {

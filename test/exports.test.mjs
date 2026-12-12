@@ -128,6 +128,34 @@ test('系统引擎只声明引用和程序；经本图授权读取、处理子�
   assert.equal(job, undefined)
 })
 
+test('导出预检和转换不读取文档终止后的引用；本地图形引用改名后仍指向各自目标', async () => {
+  const { active } = await addon({ 'tikz.engine': 'system' })
+  const tikz = active.get('tikz')
+  const code = String.raw`\documentclass{standalone}
+\begin{document}
+\input{part.tex}
+\end{document}
+\input{../unused.tex}`
+  const reads = []
+  const raw = svg.replace('<path', '<use href="#VsidianRuntime"/><path id="VsidianRuntime"')
+  const input = request(code, {
+    async read(path) {
+      reads.push(path)
+      return { status: 'allowed', bytes: Buffer.from('\\endinput\n\\input{../ignored.tex}') }
+    },
+    async run() { return ok(raw) },
+  })
+  assert.deepEqual([...tikz.preflight(input, signal).reads], ['part.tex'])
+  const session = tikz.createSession(signal)
+  const result = await session.convert(input, signal)
+  assert.deepEqual(reads, ['part.tex'])
+  assert.ok(result.ok, result.reason)
+  const body = Buffer.from(result.bytes).toString()
+  assert.doesNotMatch(body, /VsidianRuntime/)
+  assert.match(body, /<use href="#([\w.-]+)"\/><path id="\1"/)
+  session.dispose()
+})
+
 test('系统图的恶意 special、错误 XML、编译失败和取消只导致当前围栏返回失败', async () => {
   const { active } = await addon({ 'tikz.engine': 'system' })
   const session = await active.get('tikz').createSession(signal)

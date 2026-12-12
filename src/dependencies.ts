@@ -93,12 +93,37 @@ export async function prepareFiles(
 // 未识别的 TeX 保持原文；是否允许读文件始终由来源服务和执行隔离决定。
 function rewrite(source: string, files: Map<string, File>) {
   let last = 0
+  let limit = Infinity
+  let braces = 0
+  let skipped = 0
   const parts: string[] = []
-  const controls = /%[^\n]*|\\([a-zA-Z@]+|.)/g
+  const controls = /%[^\r\n]*|\\([a-zA-Z@]+|.)|[{}]/g
+  const verbatim = /\*?(\S)[^\r\n]*?\1/y
   const argument = /\{([^{}\\\n]*)\}/y
   for (let token; (token = controls.exec(source));) {
+    if (token.index >= limit) break
     const command = token[1]
-    const start = token.index + token[0].length
+    const start = controls.lastIndex
+    // 顶层 \iffalse 常用作多行注释。跳过时只计嵌套，不执行条件或展开宏。
+    if (skipped) {
+      if (command?.startsWith('if')) skipped++
+      else if (command === 'fi' || command === 'else' && skipped === 1) skipped--
+      continue
+    }
+    if (command === 'verb') {
+      verbatim.lastIndex = start
+      if (verbatim.test(source)) controls.lastIndex = verbatim.lastIndex
+      continue
+    }
+    if (token[0] === '{') { braces++; continue }
+    if (token[0] === '}') { braces = Math.max(0, braces - 1); continue }
+    // 宏定义和其他参数内的结束符不是当前文件的结束符。保留源码尾部和行映射；
+    // \endinput 只在本文件行末生效，同行余下的命令仍会执行。
+    if (!braces) {
+      if (command === 'iffalse') { skipped = 1; continue }
+      if (command === 'end' && source.startsWith('{document}', skip(source, start))) break
+      if (command === 'endinput' && limit === Infinity) limit = lineEnd(source, start)
+    }
     let index: number
     let extensions: RegExp
     switch (command) {
@@ -132,7 +157,7 @@ function rewrite(source: string, files: Map<string, File>) {
     controls.lastIndex = index
     argument.lastIndex = index
     const reference = argument.exec(source)?.[1]
-    if (!reference) continue
+    if (!reference || argument.lastIndex > limit) continue
     const extension = extensions.exec(reference)?.[1]
     if (!extension || reference.trim() !== reference || reference.startsWith('//') ||
       !/^(?:[a-z]:\/)?[^\x00-\x1f\x7f\\{}%$#~^:*?"<>|]+$/i.test(reference)) continue
@@ -150,13 +175,16 @@ function rewrite(source: string, files: Map<string, File>) {
   return last ? parts.join('') + source.slice(last) : source
 }
 
+function lineEnd(text: string, i: number) {
+  const offset = text.slice(i).search(/[\r\n]/)
+  return offset < 0 ? text.length : i + offset
+}
+
 function skip(text: string, i: number) {
   while (i < text.length) {
     if (/\s/.test(text[i])) i++
-    else if (text[i] === '%') {
-      i = text.indexOf('\n', i)
-      if (i < 0) return text.length
-    } else break
+    else if (text[i] === '%') i = lineEnd(text, i)
+    else break
   }
   return i
 }

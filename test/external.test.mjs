@@ -367,3 +367,38 @@ test('过长或过多的依赖在请求前停止；执行前复核缺权时只�
   assert.equal(await page.evaluate(() => runs.at(-1).gesture), undefined)
   assert.equal(await page.evaluate(() => runs.at(-1).job.inputs[1].bytes[0]), 1)
 })
+
+test('文档和子图只读取、订阅终止前的依赖；弹窗同样不会申请尾部文件', async t => {
+  const { page, image } = await fixture(t)
+  const code = String.raw`\documentclass{standalone}
+\def\unused{\end{document}}
+\begin{document}
+% \end{document}
+\\end{document}
+\iffalse\input{dead.tex}\iftrue\end{document}\fi\else\input{part.tex}\fi
+\verb|\end{document}|
+\addplot table {series.csv};
+\end % trailing comment
+{document}\input{../unused.tex}`
+  const part = String.raw`% \endinput
+\def\unused{\endinput}
+\includegraphics{first.png}
+\endinput \includegraphics{last.png}
+\includegraphics{../ignored.png}`.replaceAll('\n', '\r\n')
+  await page.evaluate(({ code, part }) => {
+    fragments['part.tex'] = part
+    mount(code, 'B')
+  }, { code, part })
+  await image.waitFor()
+  const expected = ['part.tex', 'series.csv', 'first.png', 'last.png']
+  assert.deepEqual(await page.evaluate(() => filesRead), expected)
+  assert.deepEqual(await page.evaluate(() => [...watching.keys()]), expected)
+  const [main, sub] = await page.evaluate(() => runs[0].job.inputs)
+  assert.ok(main.text.endsWith(code.replace('part.tex', 'br1.tex').replace('series.csv', 'br2.csv')))
+  assert.equal(sub.text, part.replace('first.png', 'br3.png').replace('last.png', 'br4.png'))
+  await page.evaluate(code => popup(code), code)
+  assert.deepEqual(await page.evaluate(() => filesRead), expected.concat(expected))
+  await page.evaluate(() => { fragments['part.tex'] = '\\endinput\n\\includegraphics{first.png}'; change('part.tex') })
+  await image.waitFor()
+  assert.deepEqual(await page.evaluate(() => [...watching.keys()]), ['part.tex', 'series.csv'])
+})
