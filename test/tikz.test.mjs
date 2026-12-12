@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { chromium } from 'playwright'
+import { SDK_BRIDGE_REGISTRY_GLOBAL } from '../tools/sdkBridge.mjs'
+import { inspectWave } from './paint.mjs'
+
+const good = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40"><rect width="80" height="12" fill="black"/><text y="30">信号</text></svg>'
+const source = '\\begin{tikzpicture}\\node{信号};\\end{tikzpicture}'
+
+test('TikZ 缺包只导航；同一容器热恢复、损坏回退，不影响 WaveDrom', async t => {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  await page.setContent('<div id="block"></div>')
+  await page.addScriptTag({ path: 'dist/editor.js' })
+  page.setDefaultTimeout(2500)
+  await page.evaluate(async ({ key, good, source }) => {
+    const [{ factory }] = window[key]
+    const providers = new Map()
+    const opened = []
+    const loaded = []
+    let revision = 0
+    let accept
+    window.tasks = { created: 0, stopped: 0 }
+    window.Worker = class {
+      constructor() { tasks.created++ }
+      postMessage(msg) {
+        if (msg.type === 'boot') this.reply({ type: 'ready' })
+        else if (msg.source !== 'hang') this.reply({
+          type: 'ok', id: msg.id, svg: msg.source === source ? good : msg.source,
+        })
+      }
+      reply(data) { queueMicrotask(() => this.onmessage?.({ data })) }
+      terminate() { tasks.stopped++ }
+    }
+    const timer = window.setTimeout
+    window.setTimeout = (fn, ms, ...args) => timer(fn, ms >= 8000 ? 150 : ms, ...args)
+    window.deliver = async (status, version) => {
+      accept({ ok: true, result: { revision: revision++, runtime: { status, version }, effective: {
+        wavedrom: { enabled: true, aliases: ['wavejson'] },
+        tikz: { enabled: true, aliases: ['tikzjax'] },
+      } } })
+      await new Promise(resolve => timer(resolve))
+    }
+    const start = factory({
+      locale: { get: () => 'zh-cn' },
+      channel: { request: (topic, value) => {
+        if (topic === 'renderers.watch') return new Promise(resolve => { accept = resolve })
+        if (topic !== 'tikz.runtime') throw Error(topic)
+        loaded.push(value)
+        return Promise.resolve({ ok: true, result: { worker: '', assets: {}, fonts: {} } })
+      } },
+      settingsNavigation: { open(...args) { opened.push(args); return true } },
+      renderers: { register(spec) {
+        providers.set(spec.rendererId, spec)
+        return { dispose() { providers.delete(spec.rendererId) } }
+      } },
+      onDispose() {},
+    })
+    await deliver('missing')
+    await start
+    const tikz = providers.get('tikz')
+    const wave = providers.get('wavedrom')
+    window.render = text => tikz.mount(document.querySelector('#block'), text, { language: 'TikZ', mode: 'live' })
+    window.release = () => tikz.release(document.querySelector('#block'))
+    window.state = () => ({ opened, loaded, aliases: tikz?.aliases, sameWave: providers.get('wavedrom') === wave })
+    if (tikz) render(source)
+  }, { key: SDK_BRIDGE_REGISTRY_GLOBAL, good, source })
+  assert.deepEqual(await page.evaluate(() => state()), {
+    opened: [], loaded: [], aliases: ['tikzjax'], sameWave: true,
+  })
+  const block = page.locator('#block')
+  assert.equal(await block.locator('pre').textContent(), source)
+  assert.equal(await block.locator('pre').evaluate(el => getComputedStyle(el).textAlign), 'left')
+  assert.match(await block.innerText(), /缺少 TikZ 运行包/)
+  await block.getByRole('button', { name: '前往 TikZ 设置' }).click()
+  const [[target, toast]] = await page.evaluate(() => state().opened)
+  assert.deepEqual(target, { kind: 'group', key: 'tikz' })
+  assert.equal(toast.text['zh-cn'], '请下载 TikZ 运行包，或导入离线包。')
+  await page.evaluate(() => deliver('ready', '0.4.0'))
+  const image = block.locator('img[alt="TikZ"]')
+  const paint = await image.evaluate(inspectWave)
+  assert.ok(paint.ink > 200 && paint.labels.includes('信号'))
+  await page.evaluate(() => deliver('invalid'))
+  assert.equal(await image.count(), 0)
+  assert.match(await block.innerText(), /损坏/)
+  assert.deepEqual(await page.evaluate(() => state().loaded), ['0.4.0'])
+  await page.evaluate(() => deliver('ready', '0.3.0'))
+  await image.waitFor()
+  assert.ok(await page.evaluate(() => state().sameWave))
+  for (const raw of [
+    '<script>alert(1)</script>', '<foreignObject/>', '<image href="https://example.invalid"/>',
+    '<g onload="alert(1)"/>', '<g style="fill:url(https://example.invalid)"/>',
+    '<style>body{color:red}</style>', '<path fill="url(https://example.invalid)"/>',
+    '<animate attributeName="href"/>', '<g xmlns="http://www.w3.org/1999/xhtml"/>',
+  ]) {
+    const hostile = good.replace('</svg>', raw + '</svg>')
+    await page.evaluate(code => render(code), hostile)
+    await block.locator('pre').waitFor()
+    assert.equal(await block.locator('pre').textContent(), hostile)
+    assert.equal(await image.count(), 0)
+  }
+  await page.evaluate(() => render('hang'))
+  await block.getByText(/超时/).waitFor()
+  await page.evaluate(() => render('hang'))
+  await page.waitForFunction(() => tasks.created > tasks.stopped)
+  await page.evaluate(() => release())
+  assert.ok(await page.evaluate(() => tasks.created === tasks.stopped))
+  assert.equal(await block.locator('*').count(), 0)
+  await page.evaluate(code => render(code), source)
+  await image.waitFor()
+})

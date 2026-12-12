@@ -1,0 +1,91 @@
+// 可选离线实测：TIKZ_PACKAGE_DIR 指向 tikz/，每个版本由 V06 导入或从上游原样复制。
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { chromium } from 'playwright'
+import { SDK_BRIDGE_REGISTRY_GLOBAL } from '../tools/sdkBridge.mjs'
+import { csp, editor, origin } from '../probes/portable/probe.mjs'
+import { register } from './register.mjs'
+import { inspectWave } from './paint.mjs'
+
+const dir = process.env.TIKZ_PACKAGE_DIR
+assert.ok(dir, 'Set TIKZ_PACKAGE_DIR to the tikz/ folder containing 0.4.0/ and 0.3.0/')
+const source = readFileSync('examples/tikz/portable.md', 'utf8').match(/```TikzJax\r?\n([\s\S]*?)```/)[1]
+const { definition } = await register()
+let releases, version
+const topics = new Map()
+const channel = { handle(key, fn) { topics.set(key, fn) } }
+definition.setup({ channel, runtimeResources: {
+  register(items) { releases = items; return { ok: true } },
+  onChanged() {}, check: async () => ({ ok: true, value: { versions: [] } }),
+}, settings: {
+  registerDefinitions() {}, registerPage() {}, get: () => ({ values: {}, sources: {} }), onChanged() {},
+} })
+definition.enable({ channel, pages: { registerEditor() {} }, runtimeResources: {
+  async read(resource, name) {
+    const bytes = readFileSync(join(dir, version, name))
+    const file = releases.find(item => item.resource === resource && item.version === version)
+      .files.find(file => file.name === name)
+    // 代替本测试中未装载的 V06；执行 Worker 前按正式锁版清单校验。
+    assert.equal(bytes.length, file.size)
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), file.sha256)
+    return { ok: true, value: { bytes, version } }
+  },
+} })
+const browser = await chromium.launch()
+try {
+  for (const entry of releases) {
+    version = entry.version
+    const engine = await topics.get('tikz.runtime')(version)
+    assert.ok(engine, 'Cannot load verified engine ' + version)
+    const page = await browser.newPage({ offline: true, viewport: { width: 480, height: 130 }, deviceScaleFactor: 2 })
+    const errors = []
+    page.on('console', message => { if (message.type() === 'error') errors.push(message.text().slice(-220)) })
+    page.on('pageerror', e => errors.push(e.message))
+    await page.route('**/*', route => {
+      const url = route.request().url()
+      if (url === editor) return route.fulfill({
+        contentType: 'text/html', headers: { 'Content-Security-Policy': csp },
+        body: '<div id="target"></div><script src="' + origin + '/editor.js"></script>',
+      })
+      if (url === origin + '/editor.js') return route.fulfill({ path: 'dist/editor.js' })
+      errors.push(url)
+      return route.abort()
+    })
+    await page.goto(editor)
+    await page.evaluate(async ({ key, version, engine, source }) => {
+      const [{ factory }] = window[key]
+      let renderer
+      await factory({
+        channel: { async request(topic, payload) {
+          if (topic === 'tikz.runtime') return { ok: true, result: engine }
+          if (payload !== null) return { ok: false, reason: 'released' }
+          return { ok: true, result: { revision: 0, runtime: { status: 'ready', version }, effective: {
+            wavedrom: { enabled: false, aliases: [] }, tikz: { enabled: true, aliases: [] },
+          } } }
+        } },
+        renderers: { register(item) { renderer = item; return { dispose() {} } } },
+        onDispose() {},
+      })
+      window.draw = code => renderer.mount(document.querySelector('#target'), code, { mode: 'live', language: 'tikz' })
+      draw(source)
+    }, { key: SDK_BRIDGE_REGISTRY_GLOBAL, version, engine, source })
+    const image = page.locator('img[alt="TikZ"]')
+    await page.locator('#target img, #target pre').waitFor({ timeout: 15000 })
+    assert.ok(await image.count(), JSON.stringify([errors, await page.locator('body').innerText()]))
+    const paint = await image.evaluate(inspectWave)
+    assert.ok(paint.ink > 1000 && paint.labels.includes('采样幅度') && paint.labels.includes('信号输出'))
+    console.log(version, Object.keys(engine.assets.files).length, Object.keys(engine.fonts).length, paint)
+    await page.screenshot({ path: 'out/runtime-' + version + '.jpg', quality: 80 })
+    for (const bad of ['\\input{not-in-bundle.tex}', '\\begin{tikzpicture}\\special{dvisvgm:raw <script>alert(1)</script>}\\end{tikzpicture}']) {
+      await page.evaluate(value => draw(value), bad)
+      await page.locator('#target pre').waitFor({ timeout: 5000 })
+      assert.equal(await page.locator('#target pre').textContent(), bad)
+    }
+    assert.deepEqual(errors, [])
+    await page.close()
+  }
+} finally {
+  await browser.close()
+}

@@ -1,4 +1,6 @@
 import * as vscode from 'vscode'
+import { observe, readEngine, type Reader } from './runtime'
+import { migration, type Migration, type Storage } from './migration'
 import { ids, maxAliases, maxLength, resolveAliases, types, type Preferences, type Scope, type Snapshot, type Type } from './renderers'
 
 interface Settings {
@@ -17,13 +19,19 @@ interface Settings {
 interface Setup {
   settings: Settings
   channel: { handle(topic: string, handler: (data: unknown) => unknown): void }
+  runtimeResources?: Migration
+  storage: Storage
 }
 
-// 开发期仅声明当前消费的公开宿主契约（ONEGAYI/vsidian@4f2e3c47）。
+// 开发期仅声明当前消费的公开宿主契约（ONEGAYI/vsidian@e8f66d08）。
 interface Vsidian {
   registerAddon(owner: { id: string }, definition: {
     setup(context: Setup): void
-    enable(context: { pages: { registerEditor(page: { entry: string }): void } }): void
+    enable(context: {
+      pages: { registerEditor(page: { entry: string }): void }
+      channel: Setup['channel']
+      runtimeResources?: Reader
+    }): void
   }): { ok: true; dispose(): void } | { ok: false; reason: string }
 }
 
@@ -41,7 +49,7 @@ function preferences(values: Record<string, unknown> = {}): Preferences {
   return { tikz: read('tikz'), wavedrom: read('wavedrom') }
 }
 
-function setup({ settings, channel }: Setup) {
+function setup({ settings, channel, runtimeResources, storage }: Setup) {
   const definitions = ids.flatMap(group => {
     const { name, alias } = types[group]
     return [
@@ -56,10 +64,11 @@ function setup({ settings, channel }: Setup) {
   settings.registerPage({ entry: 'dist/settings.js', css: ['dist/settings.css'] })
 
   let revision = 0
+  let runtime: Snapshot['runtime']
   function snapshot(): Snapshot {
     const { values, userValues, sources } = settings.get()
     return {
-      revision, user: preferences(userValues), effective: preferences(values),
+      revision, runtime, user: preferences(userValues), effective: preferences(values),
       overrides: Object.keys(sources).filter(key => sources[key] === 'workspace'),
     }
   }
@@ -67,10 +76,18 @@ function setup({ settings, channel }: Setup) {
   // 公开通道为页面发起的请求/响应。用版本号补齐两次请求间的变化；
   // 每页至多挂一条请求，无变化时限时释放，已关页不会积累订阅。
   const waiting = new Set<() => void>()
-  settings.onChanged(() => {
+  function changed() {
     revision++
     for (const finish of waiting) finish()
-  })
+  }
+  settings.onChanged(changed)
+  if (runtimeResources) {
+    const registered = observe(runtimeResources, value => {
+      runtime = value
+      changed()
+    })
+    if (registered && storage) channel.handle('resources.manage', migration(runtimeResources, storage))
+  }
   channel.handle('renderers.watch', known => {
     if (known !== revision) return snapshot()
     return new Promise<Snapshot>(resolve => {
@@ -114,6 +131,8 @@ export function activate(context: vscode.ExtensionContext) {
   const registration = host.registerAddon(context.extension, {
     setup,
     enable(ctx) {
+      const reader = ctx.runtimeResources
+      if (reader) ctx.channel.handle('tikz.runtime', version => readEngine(reader, version))
       ctx.pages.registerEditor({ entry: 'dist/editor.js' })
     },
   })

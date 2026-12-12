@@ -1,6 +1,6 @@
 # Vsidian Block Renderers
 
-在 [Vsidian](https://github.com/ONEGAYI/vsidian) 里用 Markdown 围栏画图。当前开发版已接入 **WaveDrom 时序图**，无需另装绘图工具，源码不发往在线服务。
+在 [Vsidian](https://github.com/ONEGAYI/vsidian) 里用 Markdown 围栏画图。**WaveDrom** 随组件提供，**便携 TikZ** 首次使用时下载或导入运行包。绘图在本地完成，源码不发往在线服务。
 
 打开[时序图样例](examples/wavedrom/timing.md)，或把以下内容贴入笔记：
 
@@ -10,7 +10,15 @@
 
 在实时预览中悬停图形，点「编辑源码」。把 `B` 改成 `C`，离开围栏即可看到新波形。阅读、嵌入和悬停引用也能显示图形。在「Vsidian 设置 → 附加组件」停用本组件可恢复普通代码块。
 
-**开发版 0.1.0**：使用随包的 WaveDrom 3.11.1，当前接收严格 JSON。`wavedrom` 和别名 `wavejson` 均忽略大小写，别名需要含 V10 的本体开发版。宽松数据、寄存器、逻辑电路和 TikZ 分后续任务接入。扩展 ID 为 `ONEGAYI.vsidian-block-renderers`，尚未正式发布。
+**开发版 0.1.0**：使用随包的 WaveDrom 3.11.1，当前接收严格 JSON。`wavedrom` 和别名 `wavejson` 均忽略大小写，别名需要含 V10 的本体开发版。扩展 ID 为 `ONEGAYI.vsidian-block-renderers`，尚未正式发布。
+
+## 第一次画 TikZ
+
+打开[便携样例](examples/tikz/portable.md)，点「前往 TikZ 设置」。页面会展开 TikZ，定位到「TikZ 运行包」。点「下载」取用上游原件，完成后回到笔记即可看到带中文和公式的两个节点。打开笔记本身不会触发下载。`tikz` 和 `tikzjax` 均忽略大小写。
+
+**脱机使用**：在联网机的「资源与迁移」中点「下载全部」，无需先启用 TikZ。点「导出当前版本」或「全部导出为 ZIP」，把 ZIP 原包带到目标机，点「导入 ZIP」。有多个已安装版本时，在 TikZ 行中选定版本后点「使用此版本」。
+
+也可以直接复制资源目录内的 `tikz` 文件夹，放到目标机的资源目录下。每版只保留同版上游的 `main.js` 和 `styles.css`，例如 `tikz/0.4.0/`。更改目录不会搬走旧文件。所需本体构建和验证方式见 [R05 实装记录](docs/research/r05.md)。
 
 ## 本地构建
 
@@ -28,7 +36,7 @@ npm run package
 
 在「Vsidian 设置 → 第三方组件 → Vsidian Block Renderers」展开 WaveDrom，输入 `Clock` 并按回车。已打开笔记里的 `clock` 围栏会随即改为波形。点别名旁的 × 可以移除它，主标识 `wavedrom` 始终保留。开关只控制是否出图，关闭后仍能编辑别名。
 
-需要只改当前项目时，先切到「当前工作区」。开关和别名可分别恢复继承。TikZ 现阶段可以预设开关和别名，尚未提供绘图引擎。详见 [R04 设置与实装验证](docs/research/r04.md)。
+需要只改当前项目时，先切到「当前工作区」。开关和别名可分别恢复继承。下载源和资源目录只保存在执行机上。详见 [R04 设置与实装验证](docs/research/r04.md)。
 
 ## 从哪里开始
 

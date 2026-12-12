@@ -1,4 +1,4 @@
-// ONEGAYI/vsidian@4f2e3c47 docs/addons/api-reference.md 的最小消费面。
+// ONEGAYI/vsidian@e8f66d08 docs/addons/api-reference.md 的最小消费面。
 // aliases、caseInsensitive 和 locale 需要包含相应增量的开发版。
 declare module 'vsidian-addon-sdk' {
   type Mode = 'live' | 'reading'
@@ -34,6 +34,9 @@ declare module 'vsidian-addon-sdk' {
   }
 
   interface EditorSdk extends PageSdk {
+    readonly settingsNavigation?: {
+      open(target: Target, toast?: { severity: 'neutral' | 'warning' | 'error'; text: Text }): boolean
+    }
     readonly renderers?: {
       register(renderer: Renderer): RendererHandle
     }
@@ -43,7 +46,16 @@ declare module 'vsidian-addon-sdk' {
   interface Expandable {
     label: Text
     status: { tone: 'neutral' | 'ready' | 'warning'; text: Text }
-    toggle: { checked: boolean; label: Text; onChange(checked: boolean): void }
+    toggle?: { checked: boolean; label: Text; onChange(checked: boolean): void }
+  }
+  interface Package {
+    kind: 'package'
+    label: Text
+    description?: Text
+    resource: string
+    source?: string
+    required?: boolean
+    onState?(state: import('./runtime').State): void
   }
   interface Target { kind: 'def' | 'group'; key: string }
   interface SettingsSdk extends PageSdk {
@@ -61,6 +73,7 @@ declare module 'vsidian-addon-sdk' {
         update(options: Expandable): void
       }
       resource(options: { kind: 'bundled'; label: Text }): { element: HTMLElement }
+      resource(options: Package): { element: HTMLElement; update(options: Package): void }
     }
   }
   export function defineAddonPage<S extends PageSdk = EditorSdk>(addonId: string, factory: (sdk: S) => void): void
