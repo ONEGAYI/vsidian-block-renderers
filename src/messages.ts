@@ -1,0 +1,26 @@
+const text = (en: string, zh: string) => ({ en, 'zh-cn': zh })
+
+export const messages = {
+  types: text('Renderer types', '渲染类型'),
+  builtIn: text('Built in', '已内置'),
+  engine: text('WaveDrom engine', 'WaveDrom 引擎'),
+  unavailable: text('No engine in this build', '此版本未提供引擎'),
+  disabled: text('Off', '已停用'),
+  aliasTitle: text('Fence tags', '围栏标识'),
+  newAlias: text('New alias', '新别名'),
+  add: text('Add', '添加'),
+  remove: text('Remove alias', '移除别名'),
+  empty: text('Enter an alias.', '请输入别名。'),
+  long: text('Use up to 64 characters.', '别名最多 64 个字符。'),
+  full: text('Up to 31 aliases per type.', '每种类型最多 31 个别名。'),
+  duplicate: text('This tag is already in use.', '该标识已存在。'),
+  reserved: text('Reserved for standard code blocks.', '该标识保留给普通代码块。'),
+  conflict: text('Another renderer uses this tag.', '该标识已被另一种渲染类型使用。'),
+  invalid: text('Check aliases', '请检查别名'),
+  toggleReset: text('Inherit switch', '开关恢复继承'),
+  aliasesReset: text('Inherit aliases', '别名恢复继承'),
+  toggleOverride: text('Switch overridden in workspace', '工作区已覆盖开关'),
+  aliasesOverride: text('Aliases overridden in workspace', '工作区已覆盖别名'),
+  saveFailed: text('Could not save. Try again.', '保存失败，请重试。'),
+  basic: text('Use Basic settings or update Vsidian.', '请使用基础设置或更新 Vsidian。'),
+}

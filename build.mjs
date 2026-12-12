@@ -10,7 +10,7 @@ await build({
 
 // 只取 3.11.1 的纯数据入口，避免引入浏览器扫描和求值分支。
 const { metafile } = await build({
-  entryPoints: ['src/editor.ts'], outfile: 'dist/editor.js',
+  entryPoints: ['src/editor.ts', 'src/settings.ts', 'src/settings.css'], outdir: 'dist',
   bundle: true, format: 'iife', platform: 'browser', target: 'chrome114',
   minify: true, metafile: true, plugins: [createSdkBridgePlugin()],
   alias: { 'wavedrom/render-any': fileURLToPath(new URL('render-any.js', import.meta.resolve('wavedrom'))) },

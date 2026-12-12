@@ -1,8 +1,39 @@
-import { defineAddonPage } from 'vsidian-addon-sdk'
+import { defineAddonPage, type RendererHandle } from 'vsidian-addon-sdk'
 import { name, publisher } from '../package.json'
+import { resolveAliases, type Type } from './renderers'
+import { watch } from './watch'
 import { waveDrom } from './wavedrom'
 
 defineAddonPage(publisher + '.' + name, sdk => {
-  const renderer = sdk.renderers?.register(waveDrom(sdk))
-  if (renderer) sdk.onDispose(() => renderer.dispose())
+  const registry = sdk.renderers
+  if (!registry) return
+  const handles = new Map<Type, { handle: RendererHandle; aliases: string[] }>()
+  sdk.onDispose(() => {
+    for (const { handle } of handles.values()) handle.dispose()
+    handles.clear()
+  })
+  const providers = { wavedrom: waveDrom }
+  return watch(sdk, ({ effective }) => {
+    for (const [key, create] of Object.entries(providers)) {
+      const id = key as Type
+      const current = handles.get(id)
+      if (!effective[id].enabled) {
+        current?.handle.dispose()
+        handles.delete(id)
+        continue
+      }
+      const { aliases } = resolveAliases(id, effective)
+      if (current) {
+        const before = current.aliases
+        if (before.length === aliases.length && aliases.every((alias, i) => alias === before[i])) continue
+        if (current.handle.updateAliases?.(aliases)) {
+          current.aliases = aliases
+          continue
+        }
+        current.handle.dispose()
+      }
+      const handle = registry.register({ ...create(sdk), aliases, caseInsensitive: true })
+      handles.set(id, { handle, aliases })
+    }
+  })
 })

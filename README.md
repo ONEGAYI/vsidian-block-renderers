@@ -24,6 +24,12 @@ npm run package
 
 产物为 `dist/block-renderers.vsix`。先安装匹配的 Vsidian，再安装组件；隔离实装测试见 [R02 复验与结果](docs/research/r02.md)。
 
+## 换一个围栏标识
+
+在「Vsidian 设置 → 第三方组件 → Vsidian Block Renderers」展开 WaveDrom，输入 `Clock` 并按回车。已打开笔记里的 `clock` 围栏会随即改为波形。点别名旁的 × 可以移除它，主标识 `wavedrom` 始终保留。开关只控制是否出图，关闭后仍能编辑别名。
+
+需要只改当前项目时，先切到「当前工作区」。开关和别名可分别恢复继承。TikZ 现阶段可以预设开关和别名，尚未提供绘图引擎。详见 [R04 设置与实装验证](docs/research/r04.md)。
+
 ## 从哪里开始
 
 - 想看首版支持什么、缺少资源怎么办：[产品规格与验收样例](docs/specs/block-renderers.md)。

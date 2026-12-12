@@ -1,16 +1,118 @@
 import * as vscode from 'vscode'
+import { ids, maxAliases, maxLength, resolveAliases, types, type Preferences, type Scope, type Snapshot, type Type } from './renderers'
+
+interface Settings {
+  registerPage(page: { entry: string; css: string[] }): void
+  registerDefinitions(defs: unknown[], groups: unknown[]): void
+  get(): {
+    values: Record<string, unknown>
+    sources: Record<string, string>
+    userValues?: Record<string, unknown>
+  }
+  update(scope: Scope, patch: Record<string, unknown>): Promise<{ ok: boolean }>
+  clearWorkspaceOverride(key: string): Promise<{ ok: boolean }>
+  onChanged(listener: () => void): void
+}
+
+interface Setup {
+  settings: Settings
+  channel: { handle(topic: string, handler: (data: unknown) => unknown): void }
+}
 
 // 开发期仅声明当前消费的公开宿主契约（ONEGAYI/vsidian@4f2e3c47）。
 interface Vsidian {
   registerAddon(owner: { id: string }, definition: {
+    setup(context: Setup): void
     enable(context: { pages: { registerEditor(page: { entry: string }): void } }): void
   }): { ok: true; dispose(): void } | { ok: false; reason: string }
+}
+
+function preferences(values: Record<string, unknown> = {}): Preferences {
+  function read(id: Type) {
+    const enabled = values[id + '.enabled']
+    const aliases = values[id + '.aliases']
+    return {
+      enabled: typeof enabled === 'boolean' ? enabled : true,
+      aliases: Array.isArray(aliases) && aliases.length <= maxAliases &&
+        aliases.every(value => typeof value === 'string' && value.length <= maxLength)
+        ? aliases : [types[id].alias],
+    }
+  }
+  return { tikz: read('tikz'), wavedrom: read('wavedrom') }
+}
+
+function setup({ settings, channel }: Setup) {
+  const definitions = ids.flatMap(group => {
+    const { name, alias } = types[group]
+    return [
+      { group, key: group + '.enabled', title: '启用 ' + name + ' · Enable ' + name, type: 'boolean', default: true },
+      {
+        group, key: group + '.aliases', title: name + ' 别名 · Aliases', type: 'array',
+        items: { kind: 'string', maxLength }, maxItems: maxAliases, default: [alias],
+      },
+    ]
+  })
+  settings.registerDefinitions(definitions, ids.map(key => ({ key, title: types[key].name })))
+  settings.registerPage({ entry: 'dist/settings.js', css: ['dist/settings.css'] })
+
+  let revision = 0
+  function snapshot(): Snapshot {
+    const { values, userValues, sources } = settings.get()
+    return {
+      revision, user: preferences(userValues), effective: preferences(values),
+      overrides: Object.keys(sources).filter(key => sources[key] === 'workspace'),
+    }
+  }
+
+  // 公开通道为页面发起的请求/响应。用版本号补齐两次请求间的变化；
+  // 每页至多挂一条请求，无变化时限时释放，已关页不会积累订阅。
+  const waiting = new Set<() => void>()
+  settings.onChanged(() => {
+    revision++
+    for (const finish of waiting) finish()
+  })
+  channel.handle('renderers.watch', known => {
+    if (known !== revision) return snapshot()
+    return new Promise<Snapshot>(resolve => {
+      const finish = () => {
+        clearTimeout(timer)
+        waiting.delete(finish)
+        resolve(snapshot())
+      }
+      const timer = setTimeout(finish, 20000)
+      waiting.add(finish)
+    })
+  })
+  channel.handle('renderers.save', async data => {
+    if (!data || typeof data !== 'object') return { ok: false }
+    const { scope, key, value, clear } = data as Record<string, unknown>
+    const def = definitions.find(d => d.key === key)
+    if (!def || (scope !== 'user' && scope !== 'workspace')) return { ok: false }
+    if (clear === true) {
+      if (scope !== 'workspace') return { ok: false }
+      const { ok } = await settings.clearWorkspaceOverride(def.key)
+      return { ok, snapshot: snapshot() }
+    }
+    let next = value
+    if (def.type === 'array') {
+      if (!Array.isArray(value) || value.some(alias => typeof alias !== 'string')) return { ok: false }
+      const prefs = scope === 'user' ? snapshot().user : snapshot().effective
+      const { aliases, errors } = resolveAliases(def.group, {
+        ...prefs, [def.group]: { ...prefs[def.group], aliases: value },
+      })
+      if (errors.some(Boolean)) return { ok: false }
+      next = aliases
+    } else if (typeof value !== 'boolean') return { ok: false }
+    const { ok } = await settings.update(scope, { [def.key]: next })
+    return { ok, snapshot: snapshot() }
+  })
 }
 
 export function activate(context: vscode.ExtensionContext) {
   const host = vscode.extensions.getExtension<Vsidian>('onegayi.vsidian')?.exports
   if (!host) return
   const registration = host.registerAddon(context.extension, {
+    setup,
     enable(ctx) {
       ctx.pages.registerEditor({ entry: 'dist/editor.js' })
     },
