@@ -115,8 +115,11 @@ function checkGraphic(node: unknown[], template: boolean, prefix: string) {
   for (const child of node) if (Array.isArray(child)) checkGraphic(child, false, prefix)
 }
 
+const sourceLimit = 128 * 1024
+const formattedSourceLimit = sourceLimit.toLocaleString('en-US')
+
 export function renderWaveDrom(code: string, appearance: Palette): string {
-  if (code.length > 128 * 1024) throw new RangeError('source')
+  if (code.length > sourceLimit) throw new RangeError('source')
   // 直接解析数据，不走 WaveDrom 的 evaSource 或 JSON5 浏览器包的动态代码回退。
   const source = parse<unknown>(code)
   checkData(source)
@@ -151,8 +154,8 @@ const graphicErrors = new Set(['skin', 'element', 'attribute', 'reference', 'svg
 
 const waveDetails: Record<string, { en: string; 'zh-cn': string }> = {
   source: {
-    en: 'WaveDrom source exceeds the 128 KB limit.',
-    'zh-cn': 'WaveDrom 源码超过 128 KB 上限。',
+    en: 'WaveDrom source exceeds the ' + formattedSourceLimit + '-character limit (measured by string length).',
+    'zh-cn': 'WaveDrom 源码超过 ' + sourceLimit + ' 字符上限（按字符串长度计算）。',
   },
   depth: {
     en: 'Data nesting depth exceeds the limit (32 levels).',
@@ -254,8 +257,8 @@ export function describeError(error: unknown, zh: boolean) {
     : 'WaveDrom: Use JSON or JSON5 data, not functions or expressions.'
   if (error instanceof RangeError) {
     if (error.message === 'source') return zh
-      ? 'WaveDrom：源码过长（上限 128 KB），请拆分为多个代码块。'
-      : 'WaveDrom: Source too long (limit: 128 KB). Split it into several code blocks.'
+      ? 'WaveDrom：源码过长（上限 ' + sourceLimit + ' 字符），请拆分为多个代码块。'
+      : 'WaveDrom: Source too long (limit: ' + formattedSourceLimit + ' characters). Split it into several code blocks.'
     return zh
       ? 'WaveDrom：图形过大，请减少数据量或拆分为多个代码块。'
       : 'WaveDrom: Diagram too large. Reduce the data or split it into several code blocks.'
@@ -330,7 +333,7 @@ export function waveDrom(sdk: EditorSdk, labels: EditorLabels) {
         }
       }
       const refs = sdk.renderers?.references
-      if (!ctx.source || !refs?.cachePartition || code.length > 128 * 1024) return paint()
+      if (!ctx.source || !refs?.cachePartition || code.length > sourceLimit) return paint()
       container.replaceChildren()
       const sub = refs.onDidInvalidate(ctx.source, () => {
         if (signal.aborted) return

@@ -309,6 +309,30 @@ test('仅处理一种图；无效参数、异常规模、伪造长度不能进�
   verifyPaint(examples[0], await block.locator('img').evaluate(inspectWave))
 })
 
+test('WaveDrom 按源码字符串长度而非 UTF-8 字节数限额，超长双语提示与日志均不写 KB', async t => {
+  const { page, block, mount } = await openWave(t)
+  const chineseNote = '// ' + '中'.repeat(45000) + '\n' + timing
+  assert.ok(Buffer.byteLength(chineseNote, 'utf8') > 128 * 1024 && chineseNote.length < 128 * 1024)
+  await mount(chineseNote)
+  verifyPaint(examples[0], await block.locator('img').evaluate(inspectWave))
+
+  const tooLong = '// ' + 'a'.repeat(128 * 1024) + '\n' + timing
+  await mount(tooLong)
+  await block.getByText('详细日志', { exact: true }).click()
+  const zhTitle = await block.locator('strong').innerText()
+  const zhLog = await block.locator('details').innerText()
+  assert.match(zhTitle, /源码过长.*131072 字符/)
+  assert.match(zhLog, /131072 字符上限/)
+  assert.doesNotMatch(zhTitle + '\n' + zhLog, /\bKB\b/i)
+
+  await page.evaluate(() => language('en'))
+  const enTitle = await block.locator('strong').innerText()
+  const enLog = await block.locator('details').innerText()
+  assert.match(enTitle, /Source too long.*131,072 characters/)
+  assert.match(enLog, /131,072-character limit/)
+  assert.doesNotMatch(enTitle + '\n' + enLog, /\bKB\b/i)
+})
+
 test('热改不重建提供者；停用释放、重启读取当前值，迟到响应不重复登记', async t => {
   const browser = await chromium.launch()
   t.after(() => browser.close())
