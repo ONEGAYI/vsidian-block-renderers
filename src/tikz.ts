@@ -1,16 +1,21 @@
 import type { EditorSdk, MountContext, Renderer } from 'vsidian-addon-sdk'
+import { showFailure } from './diagnostics'
 import { messages } from './messages'
 import { compile } from './portable'
 import { portableImage } from './svg'
 import { prepareTikz, type TikzInput } from './tikzInput.mjs'
+import { systemFailure, TexFailure } from './tikzDiagnostics'
 import { systemOutput, systemRunner } from './system'
 import { programs, type Snapshot } from './renderers'
 import type { Engine } from './runtime'
 
+const sourceLimit = 65536
+
 export function createTikz(sdk: EditorSdk) {
   type Key = keyof typeof messages
   type Job = { code: string; ctx: MountContext; abort: AbortController }
-  const text = (key: Key) => messages[key][sdk.locale?.get().startsWith('zh') ? 'zh-cn' : 'en']
+  const chinese = () => sdk.locale?.get().startsWith('zh') ?? false
+  const text = (key: Key) => messages[key][chinese() ? 'zh-cn' : 'en']
   const mounted = new Map<HTMLElement, Job>()
   let state: Snapshot
   let engine: Promise<Engine | null> | undefined
@@ -42,11 +47,24 @@ export function createTikz(sdk: EditorSdk) {
     })
   }
 
-  function show(container: HTMLElement, { code, abort }: Job, svg: string) {
+  function failed(container: HTMLElement, { code, ctx, abort }: Job, reason?: unknown, timeout = false) {
+    if (abort.signal.aborted) return
+    const error = reason instanceof TexFailure ? reason : undefined
+    const detail = error?.message.trim().replace(/\s+/g, ' ')
+    const message = timeout ? text('timeout') : detail
+      ? 'TikZ: ' + (detail.length > 120 ? detail.slice(0, 119) + '…' : detail)
+      : text('failed')
+    const log = error?.log.join('\n') || error?.message || (timeout ? 'TikZJax Next · 12 s' :
+      chinese() ? '未生成有效的 SVG。' : 'No valid SVG was produced.')
+    showFailure(container, ctx, code, chinese(), { message, log, origin: error?.origin, highlight: error?.message },
+      () => mount(container, code, ctx))
+  }
+
+  function show(container: HTMLElement, job: Job, svg: string) {
     const image = document.createElement('img')
     image.alt = 'TikZ'
     image.style.cssText = 'display:block;background:white;max-width:100%;height:auto;margin-inline:auto'
-    image.onerror = () => { if (!abort.signal.aborted) fallback(container, code, 'failed') }
+    image.onerror = () => failed(container, job)
     image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
     container.replaceChildren(image)
   }
@@ -68,7 +86,7 @@ export function createTikz(sdk: EditorSdk) {
       if (signal.aborted) return
       show(container, job, portableImage(raw, bundle.fonts))
     } catch (reason) {
-      if (!signal.aborted) fallback(container, code, reason === 'timeout' ? 'timeout' : 'failed')
+      failed(container, job, reason, reason === 'timeout')
     }
   }
 
@@ -93,7 +111,7 @@ export function createTikz(sdk: EditorSdk) {
         // 先同步交出本次真实手势，再替换按钮；初次装载和设置变更只走静默请求。
         const pending = execute(event)
         container.textContent = text('compiling')
-        const { result } = await pending
+        const { result, document } = await pending
         if (signal.aborted) return
         switch (result.status) {
           case 'ok': return show(container, job, systemOutput(result))
@@ -102,16 +120,15 @@ export function createTikz(sdk: EditorSdk) {
           case 'cancelled':
             fallback(container, code, result.status === 'permission-required' ? 'execution' : 'denied')
             return action(container, 'approve', run)
-          case 'restricted':
-          case 'timeout': return fallback(container, code, result.status)
+          case 'restricted': return fallback(container, code, result.status)
           case 'unconfigured':
             return fallback(container, code, programs.find(name => name === result.tool) ?? 'toolUnavailable', 'tool')
           case 'unavailable': return fallback(container, code, 'toolUnavailable', 'tool')
           case 'no-source': return fallback(container, code, 'noSource')
-          default: return fallback(container, code, 'failed')
+          default: return failed(container, job, systemFailure(document, result), result.status === 'timeout')
         }
-      } catch {
-        if (!signal.aborted) fallback(container, code, 'failed')
+      } catch (reason) {
+        failed(container, job, reason)
       }
     }
     void run()
@@ -121,7 +138,10 @@ export function createTikz(sdk: EditorSdk) {
     mounted.get(container)?.abort.abort()
     const job = { code, ctx, abort: new AbortController() }
     mounted.set(container, job)
-    if (code.length > 65536) return fallback(container, code, 'failed')
+    if (code.length > sourceLimit) return failed(container, job, new TexFailure(
+      chinese() ? '源码过长，请拆分为多个围栏。' : 'Source too long. Split it into several blocks.',
+      [code.length + ' / ' + sourceLimit + ' (UTF-16)'],
+    ))
     const { runtime, effective: { tikz } } = state
     if (tikz.engine === 'system') return system(container, job, prepareTikz(code, tikz.systemPreamble))
     const input = prepareTikz(code, tikz.portablePreamble)

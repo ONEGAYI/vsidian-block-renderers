@@ -1,5 +1,5 @@
-// ONEGAYI/vsidian@664f34f1 docs/addons/api-reference.md 的最小消费面。
-// aliases、caseInsensitive 和 locale 需要包含相应增量的开发版。
+// ONEGAYI/vsidian@1cef7c12 docs/addons/api-reference.md 的最小消费面。
+// aliases、caseInsensitive、locale 和 revealLine 需要包含相应增量的开发版。
 declare module 'vsidian-addon-sdk' {
   type Mode = 'live' | 'reading'
 
@@ -17,7 +17,13 @@ declare module 'vsidian-addon-sdk' {
   }
 
   interface Source { readonly id: string }
-  interface MountContext { language: string; mode: Mode; readonly source?: Source }
+  interface MountContext {
+    language: string
+    mode: Mode
+    readonly source?: Source
+    /** usesSource 的实时预览：相对围栏正文，首行为 1，同步提交原始手势。 */
+    revealLine?(line: number, event: Event): boolean
+  }
   type ExecutionInput = { name: string } & ({ text: string } | { bytes: Uint8Array } | { reference: string })
   interface ExecutionJob {
     inputs: readonly ExecutionInput[]

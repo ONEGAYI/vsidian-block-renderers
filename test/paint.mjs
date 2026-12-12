@@ -1,3 +1,13 @@
+// 长日志展开后，错误本身应在滚动区内可见。
+export function errorInView() {
+  const node = [...document.querySelectorAll('details[open] span')]
+    .find(el => el.textContent === 'Undefined control sequence.')
+  if (!node) return false
+  const body = node.parentElement.getBoundingClientRect()
+  const line = node.getBoundingClientRect()
+  return line.top >= body.top && line.bottom <= body.bottom
+}
+
 // 供纯页面和已安装扩展共用。每次从浏览器实际解码的图片取标签和像素。
 export async function inspectWave(img) {
   await img.decode()

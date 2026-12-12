@@ -38,6 +38,12 @@
 
 片段使用独立的「系统 LaTeX 导言区」。含 `\documentclass` 的完整文档保留自己的类与导言，只取第一页。试试[完整文档](examples/tikz/basic.md#完整文档)、[RC 滤波器](examples/tikz/circuitikz.md)和[采样折线](examples/tikz/pgfplots.md)。系统引擎需要含 V11、V12 的本体开发版和 TeX Live 2025 的对应安装文件，不能任意调用整套安装环境。见 [R07 的组合和实测范围](docs/research/r07.md)。
 
+## 修正绘图错误
+
+打开 [TikZ 错例](examples/tikz/basic.md#定位绘图错误)或 [WaveDrom 错例](examples/wavedrom/timing.md#反例不能用表达式生成波形)。绘图失败时会保留源码，展开「详细日志」可查原始错误。「重新渲染」只重试这一块。
+
+实时预览中，点「定位错误」可直接编辑出错行。行号从围栏内第一行算起。如果错误来自设置里的导言区，请到对应引擎的导言区修改。阅读模式、无法确定源码行或本体未提供定位功能时不显示定位按钮。见 [R09 验证记录](docs/research/r09.md)。
+
 ## 本地构建
 
 使用 Node 24、npm 11 和已加入 PATH 的 `vsce`（本次使用 3.9.1）。本机没有 Playwright 对应浏览器时，在安装依赖后运行 `npx playwright install chromium --only-shell`。

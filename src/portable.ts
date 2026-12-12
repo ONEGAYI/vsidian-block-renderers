@@ -1,11 +1,6 @@
 import type { Engine } from './runtime'
-import { inputOrigin, type TikzInput, type Origin } from './tikzInput.mjs'
-
-export interface TexFailure {
-  message: string
-  log: string[]
-  origin?: Origin
-}
+import { inputOrigin, type TikzInput } from './tikzInput.mjs'
+import { TexFailure } from './tikzDiagnostics'
 
 // 每个 Worker 独占一个 WASM 堆。由页面串行调度，单图完成、取消或超时即销毁。
 export function compile(engine: Engine, input: TikzInput, signal: AbortSignal): Promise<string> {
@@ -35,11 +30,8 @@ export function compile(engine: Engine, input: TikzInput, signal: AbortSignal): 
         worker.postMessage({ type: 'render', id: 1, source: input.source, options: { wrap: 'never', captureLog: true } })
       } else if (data.type === 'error' || data.type === 'ok' && data.firstError) {
         // nonstopmode 可能带着宏包错误给出缺了一部分的 SVG，不能当作成功。
-        finish(undefined, {
-          message: data.firstError ?? data.message,
-          log: data.log,
-          origin: data.bodyLine ? inputOrigin(input, data.line, data.bodyLine) : undefined,
-        })
+        const origin = data.bodyLine ? inputOrigin(input, data.line, data.bodyLine) : undefined
+        finish(undefined, new TexFailure(data.firstError ?? data.message, data.log ?? [], origin))
       } else if (data.type === 'ok' && data.id === 1) finish(data.svg)
     }
     try {
