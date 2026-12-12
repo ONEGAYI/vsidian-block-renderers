@@ -8,11 +8,12 @@ const fences = examples.map(example => example.fence)
 fences.splice(2, 0, invalid.fence)
 const note = ['# WaveDrom samples', ...fences].join('\n\n')
 const { app, page, dir } = await launchInstalled({ 'samples.md': note })
-const shot = name => page.screenshot({ path: join(dir, name + '.jpg'), type: 'jpeg', quality: 75 })
+const shot = name => page.screenshot({ path: join(dir, name + '.jpg'), type: 'jpeg', quality: 75, scale: 'css' })
 
 try {
   const window = await app.browserWindow(page)
-  await window.evaluate(win => { win.unmaximize(); win.setSize(1170, 1100) })
+  // 诊断区加入详细日志后，原来的视口容不下最后一张按需加载的半加器。
+  await window.evaluate(win => { win.unmaximize(); win.setSize(1170, 1430) })
   await page.locator('[aria-label*="Vsidian"]').first().waitFor()
   await page.keyboard.press('F7')
   const editor = await webviewWith(page, 'WaveDrom samples')

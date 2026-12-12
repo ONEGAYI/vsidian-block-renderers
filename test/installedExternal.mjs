@@ -7,6 +7,7 @@ import { launchInstalled, webviewWith } from './vscode.mjs'
 const bin = process.env.TEXLIVE_BIN
 assert(bin, 'Set TEXLIVE_BIN to a trusted TeX Live 2025 binary folder')
 const singleFile = process.argv.includes('--single')
+const mixed = process.argv.includes('--mixed')
 const sample = readFileSync('examples/tikz/external-data.md', 'utf8')
 const block = sample.match(/^```tikz[\s\S]*?^```/m)[0]
 const points = readFileSync('examples/tikz/points.csv', 'utf8')
@@ -17,6 +18,11 @@ const file = name => join(bin, name + (process.platform === 'win32' ? '.exe' : '
 const normalized = path => process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path)
 
 function notes(root) {
+  if (mixed) {
+    mkdirSync(join(root, 'data'))
+    const names = ['mixed.md', 'trace.tex', 'data/channel-b.md', 'data/trace.tex']
+    return Object.fromEntries(names.map(name => [name, readFileSync(join('examples', name))]))
+  }
   if (singleFile) {
     const data = join(root, '../data')
     mkdirSync(data)
@@ -125,13 +131,46 @@ async function changeFiles(images, a, b) {
   await shot('returned')
 }
 
+async function mixedPage(images) {
+  const allow = button(editor, 'Allow execution')
+  await allow.nth(2).waitFor()
+  await approveProgram('mixed.md')
+  await images.nth(1).waitFor({ timeout: 45000 })
+  assert.equal(await allow.count(), 1)
+  await shot('pending-B')
+  await approveProgram('data/channel-b.md')
+  await images.nth(2).waitFor({ timeout: 45000 })
+  // 两篇的围栏完全相同。以实际像素核对主文橙柱上升、引用蓝柱下降。
+  for (const [index, rgb] of [[1, [232, 104, 25]], [2, [27, 116, 207]]]) {
+    const [a, b] = await images.nth(index).evaluate(async (img, rgb) => {
+      await img.decode()
+      const canvas = document.createElement('canvas')
+      const width = canvas.width = img.naturalWidth
+      const height = canvas.height = img.naturalHeight
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(img, 0, 0)
+      const data = ctx.getImageData(0, 0, width, height).data
+      const halves = [0, 0]
+      for (let i = 0; i < data.length; i += 4) {
+        if (rgb.every((value, c) => Math.abs(data[i + c] - value) < 3)) {
+          halves[i / 4 % width < width / 2 ? 0 : 1]++
+        }
+      }
+      return halves
+    }, rgb)
+    console.log(index === 1 ? 'A (orange)' : 'B (blue)', a, b)
+    assert.ok(Math.min(a, b) > 100 && (index === 1 ? b > a : a > b))
+  }
+  await shot('mixed')
+}
+
 try {
   await (await app.browserWindow(page)).evaluate(win => { win.unmaximize(); win.setSize(1300, 1320) })
   await page.locator('[aria-label*="Vsidian"]').first().waitFor()
   await page.keyboard.press('F7')
-  editor = await webviewWith(page, 'External')
+  editor = await webviewWith(page, mixed ? '一次触发，两路采样' : 'External')
   const images = editor.locator('img[alt="TikZ"]:visible')
-  await button(editor, 'Go to system LaTeX settings').first().click()
+  await button(editor, mixed ? 'Go to TikZ settings' : 'Go to system LaTeX settings').first().click()
   settings = await webviewWith(page, 'Renderer types')
   await settings.getByRole('radio', { name: 'System LaTeX', exact: true }).check()
   for (const [i, tool] of tools.entries()) {
@@ -142,7 +181,9 @@ try {
   }
   await text(settings, 'System LaTeX · Paths verified').waitFor()
   await page.keyboard.press('Control+w')
-  if (singleFile) {
+  if (mixed) {
+    await mixedPage(images)
+  } else if (singleFile) {
     await button(editor, 'Allow reading').waitFor()
     assert.equal(await images.count(), 0)
     await shot('pending')
