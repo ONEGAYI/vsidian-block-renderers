@@ -86,17 +86,27 @@
 
 ## 本地构建
 
-使用 Node 24、npm 11 和已加入 PATH 的 `vsce`（本次使用 3.9.1）。本机没有 Playwright 对应浏览器时，在安装依赖后运行 `npx playwright install chromium --only-shell`。
+使用 Node 24 和 npm 11。本机没有 Playwright 对应浏览器时，在安装依赖后运行 `npx playwright install chromium --only-shell`。
 
 ```powershell
 npm ci --ignore-scripts --registry=https://registry.npmjs.org/
 npm test
-npm run package
+npm exec --yes --package=@vscode/vsce@4.1.1 -- npm run package
 ```
 
 产物为 `dist/block-renderers.vsix`，扩展 ID 为 `ONEGAYI.vsidian-block-renderers`。隔离实装测试见 [R02 编辑与引用](docs/research/r02.md)、[R03 三类图与错误隔离](docs/research/r03.md)和 [R14 脱机导入与升级](docs/research/r14.md#复验)。
 
 按 R12、R13 的环境说明备好测试宿主、运行包和 XeLaTeX。用 `npm run test:images` 检查单图，用 `npm run test:markdown` 检查通用 Markdown。PDF 分别运行 `node test/installedPdf.mjs`（便携）与 `node test/installedPdf.mjs --system`（系统）。
+
+## 自动构建与发布
+
+[CI](.github/workflows/ci.yml) 在指向 `main` 的 PR 和 `main` 推送上运行，也可手动触发。Linux 负责类型检查、打包、单测和无头 Chromium 绘制回归，Windows 单独检查桌面隔离。可从运行记录下载 `vsix` 产物试装。PR 产物不用于上架。
+
+**正式发版**：先确认配套的 Vsidian 版本已发布，更新组件版本并等 `main` 同一提交的 CI 通过。推送与组件版本一致的 `vX.Y.Z` 标签，[Release](.github/workflows/release.yml) 会把验证过的 VSIX 附到 GitHub Release，再把相同的包上传到 VS Code Marketplace。直接在 GitHub 发布正式 Release 也会触发检查。不发布预发行版或 `tikz-*` 运行包到市场；已上传的同名附件若不同，流程停止，不覆盖。
+
+**首次配置**：GitHub 的 `marketplace` 环境只允许 `v*` 标签和 `main` 分支。在 [Marketplace 发布者后台](https://marketplace.visualstudio.com/manage/publishers/) 为 `ONEGAYI` 配置 [Trusted Publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#publish-with-github-actions-and-trusted-publishing)：Repository owner 为 `ONEGAYI`，Repository 为 `vsidian-block-renderers`，Workflow 为 `release.yml`，Environment 为 `marketplace`。无需保存 PAT。
+
+**补发**：如果市场上传失败，修正后重跑失败的任务；也可在 Actions → Release → Run workflow 从 `main` 输入原标签。找不到对应产物时，先重跑该提交的 CI，不移动标签。
 
 ## 换一个围栏标识
 
