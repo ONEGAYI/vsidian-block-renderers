@@ -48,6 +48,7 @@ async function fixture(t) {
     window.queries = []
     window.workers = 0
     window.hits = []
+    window.puts = 0
     window.reads = []
     window.engine = 'system-1'
     window.allowed = true
@@ -66,6 +67,7 @@ async function fixture(t) {
         if (topic === 'tikz.runtime') return { ok: true, result: { worker: '', assets: {}, fonts: {} } }
         if (topic !== 'renderers.cache') throw Error(topic)
         const result = await requestCache(payload)
+        if (payload.action === 'put') window.puts++
         if (payload.action === 'get') {
           hits.push(result.hit ?? 'miss')
           if (window.delay) await new Promise(resolve => { window.resume = resolve })
@@ -281,7 +283,8 @@ test('持久读取授权后按最新字节编译和复用，而非确认框先�
   const { page, image, block } = await fixture(t)
   await page.evaluate(() => { window.denied = 'key.png'; window.persist = true; mount() })
   await block.getByRole('button', { name: 'Allow reading' }).click()
-  await image.waitFor()
+  assert.ok((await image.evaluate(inspectWave)).ink > 0)
+  await page.waitForFunction(() => window.puts >= 1)
   assert.equal(await page.evaluate(() => new TextDecoder().decode(inputs.at(-1).bytes)), 'png')
   await page.evaluate(() => mount())
   await image.waitFor()
