@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { inspectWave } from './paint.mjs'
-import { launchInstalled, webviewWith } from './vscode.mjs'
+import { checkProgramGroup, checkSystemPrompt, launchInstalled, webviewWith } from './vscode.mjs'
 
 const bin = process.env.TEXLIVE_BIN
 assert(bin, 'Set TEXLIVE_BIN to a trusted TeX Live 2025 binary folder')
@@ -52,24 +52,17 @@ let editor, settings
 
 async function approveProgram(note) {
   await button(editor, 'Allow execution').first().click()
-  for (const tool of tools) {
-    await page.getByText(new RegExp('to run ' + tool + '\\?', 'i')).waitFor()
-    const body = await page.locator('body').innerText()
-    assert.equal(normalized(body.match(/Source note: ([^\r\n]+)/)[1]), source(note))
-    assert.equal(normalized(body.match(/Configured path: ([^\r\n]+)/)[1]), normalized(file(tool)))
-    assert.equal(normalized(body.match(/Actual program: ([^\r\n]+)/)[1]), normalized(realpathSync(file(tool))))
-    assert.equal(await button(page, 'Workspace folder').count(), singleFile ? 0 : 1)
-    console.log('Program:', note, tool)
-    await button(page, 'This note only').click()
-  }
+  await checkSystemPrompt(page, join(dir, 'notes', note), file)
+  assert.equal(await button(page, 'Always allow for this workspace').count(), singleFile ? 0 : 1)
+  await button(page, 'Always allow for this note').click()
 }
 
 async function approveRead(name, choice) {
   await button(editor, 'Allow reading').click()
   await page.getByText(/to read an external file for this note\?/).waitFor()
   const body = await page.locator('body').innerText()
-  assert.equal(normalized(body.match(/This note only: ([^\r\n]+)/)[1]), source('external-data.md'))
-  assert.equal(normalized(body.match(/File: ([^\r\n]+)/)[1]), normalized(join(dir, 'data', name)))
+  assert.equal(normalized(body.match(/Source note: (.+?) \(this source note only\)/)[1]), source('external-data.md'))
+  assert.equal(normalized(body.match(/Target file: ([^\r\n]+)/)[1]), normalized(join(dir, 'data', name)))
   console.log('Read:', name, choice)
   await shot('read-' + name)
   await button(page, choice).click()
@@ -177,7 +170,7 @@ try {
   await settings.getByRole('radio', { name: 'System LaTeX', exact: true }).check()
   for (const [i, tool] of tools.entries()) {
     await button(settings, 'Configure').nth(i).click()
-    await settings.getByRole('textbox', { name: new RegExp('Full path to ' + tool, 'i') }).fill(file(tool))
+    await settings.getByRole('textbox', { name: new RegExp('Full path to the ' + tool, 'i') }).fill(file(tool))
     await button(settings, 'Save').click()
     await text(settings, 'Path verified').nth(i).waitFor()
   }
@@ -205,16 +198,16 @@ try {
     await shot('addon-permissions')
     await button(settings, 'Manage permissions').click()
     await text(settings, 'Read file').waitFor()
-    const records = text(settings, 'Used by: addon:ONEGAYI.vsidian-block-renderers')
-    assert.equal(await records.count(), 3)
+    await checkProgramGroup(settings, file)
     const grants = (await settings.locator('body').innerText()).toLowerCase()
     assert.ok(grants.includes(source('external-data.md').toLowerCase()))
     assert.ok(grants.includes(join(dir, 'data', 'label.tex').toLowerCase()))
-    assert.equal(await button(settings, 'Revoke').count(), 3, 'only two programs and label.tex are persistent')
+    assert.ok(!grants.includes(join(dir, 'data', 'key.png').toLowerCase()), '临时许可不能落盘')
+    assert.equal(await button(settings, 'Revoke').count(), 1, '只有 label.tex 是独立的文件授权')
     await shot('permissions')
-    await button(settings, 'Revoke').first().click()
+    await button(settings, 'Revoke').click()
     await text(settings, 'No external files or folders have been approved.').waitFor()
-    assert.equal(await records.count(), 2, '撤销文件读取不撤销程序执行')
+    await checkProgramGroup(settings, file)
     await page.keyboard.press('Control+w')
     await button(editor, 'Allow reading').waitFor()
     assert.equal(await images.count(), 0)

@@ -99,7 +99,8 @@ async function fixture(t) {
             if (!allowed && !event) return { status: 'permission-required', diagnostics: [] }
             calls.push([source.partition, job.inputs[0].text])
             window.inputs = job.inputs
-            return { status: 'ok', diagnostics: [], engineKey: allowed && !window.once ? engine : undefined,
+            return { status: 'ok', diagnostics: [{ tool: 'dvisvgm', exitCode: 0, stdout: 'render ' + calls.length, stderr: '' }],
+              engineKey: allowed && !window.once ? engine : undefined,
               outputs: [{ name: 'out.svg', bytes: new TextEncoder().encode(svg(source.partition === 'B' ? 48 : 12)) }] }
           },
         },
@@ -152,6 +153,17 @@ test('WaveDrom 等待磁盘回复时换主题，深色图不被迟到的浅色�
 })
 
 for (const engine of ['portable', 'system']) {
+  test(engine + ' 首次从弹窗取图也应在解码后写入缓存，正文复用', async t => {
+    const { page, image } = await fixture(t)
+    const code = '\\draw (0,0) circle (1);'
+    await page.evaluate(engine => send({ engine }), engine)
+    await page.evaluate(code => popup('A', code), code)
+    await page.evaluate(code => mount('A', code), code)
+    assert.ok((await image.evaluate(inspectWave)).ink > 0)
+    assert.deepEqual(await page.evaluate(() => hits), ['miss', 'memory'])
+    assert.equal(await page.evaluate(() => workers + calls.length), 1)
+  })
+
   test(engine + ' 正文与弹窗只在同一来源与配色下复用，调整宽度不重新取图', async t => {
     const { page, image } = await fixture(t)
     const code = '\\draw (0,0) circle (1);'
@@ -175,6 +187,36 @@ for (const engine of ['portable', 'system']) {
     assert.equal(await page.evaluate(() => workers + calls.length), 3)
   })
 }
+
+test('系统图解码失败不落盘；重新渲染跳过旧缓存，保留重新编译的日志', async t => {
+  const { page, block, image, files } = await fixture(t)
+  await page.evaluate(() => {
+    const proto = HTMLImageElement.prototype
+    const src = Object.getOwnPropertyDescriptor(proto, 'src')
+    Object.defineProperty(proto, 'src', { ...src, set(value) {
+      src.set.call(this, window.failDecode ? 'data:image/svg+xml,invalid' : value)
+    } })
+    window.failDecode = true
+    mount()
+  })
+  const retry = block.getByRole('button', { name: 'Render again' })
+  await retry.waitFor()
+  assert.equal(files.size, 0)
+  assert.match(await block.locator('details').textContent(), /render 1/)
+  await page.evaluate(() => { window.failDecode = false; mount() })
+  assert.ok((await image.evaluate(inspectWave)).ink > 0)
+  await page.waitForFunction(() => calls.length === 2)
+  await page.evaluate(() => { window.failDecode = true; mount() })
+  await retry.waitFor()
+  assert.equal(await page.evaluate(() => calls.length), 2)
+  await retry.click()
+  await retry.waitFor()
+  assert.match(await block.locator('details').textContent(), /render 3/)
+  await page.evaluate(() => { window.failDecode = false })
+  await retry.click()
+  assert.ok((await image.evaluate(inspectWave)).ink > 0)
+  assert.equal(await page.evaluate(() => calls.length), 4)
+})
 
 test('系统每次都核对真实来源、程序身份及子图间接依赖；原文、配置或任一内容变化都不串图', async t => {
   const { page, image, files, restart } = await fixture(t)

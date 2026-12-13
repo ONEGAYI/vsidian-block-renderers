@@ -24,7 +24,7 @@ async function digest(bytes: Uint8Array<ArrayBuffer>) {
 // 只把不透明的内容地址和产物交给宿主。来源句柄、配置、源码、文件名与字节均不落盘。
 // 宽度只改变容器布局，不改变 SVG；配色使用已解析的调色板。
 export async function lookup(
-  sdk: EditorSdk, source: Source | undefined, signal: AbortSignal, recipe: Recipe,
+  sdk: EditorSdk, source: Source | undefined, signal: AbortSignal, recipe: Recipe, refresh = false,
 ): Promise<CacheEntry | undefined> {
   if (!source || signal.aborted || !crypto.subtle) return
   try {
@@ -44,9 +44,9 @@ export async function lookup(
     const result = response.result as { ok: boolean; epoch: number; svg?: string }
     if (!result?.ok) return
     return {
-      svg: result.svg,
+      svg: refresh ? undefined : result.svg,
       save(svg) {
-        if (signal.aborted || result.svg) return
+        if (signal.aborted || (!refresh && result.svg)) return
         void sdk.channel.request('renderers.cache', { action: 'put', key, svg, epoch: result.epoch }).catch(() => {})
       },
     }

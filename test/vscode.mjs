@@ -1,9 +1,36 @@
+import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { _electron } from 'playwright'
 import { ensureTestDesktop } from './desktop.mjs'
+
+// 只在一个确认框同时列出本次笔记及两个受信程序的实际位置时才可批准。
+export async function checkSystemPrompt(page, source, file) {
+  await page.getByText(/to run xelatex → dvisvgm\?/i).waitFor()
+  const body = await page.locator('body').innerText()
+  const normalized = path => process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path)
+  assert.equal(normalized(body.match(/Source note: ([^\r\n]+)/)[1]), normalized(source))
+  const paths = [...body.matchAll(/(xelatex|dvisvgm) · Program path: ([^\r\n]+)(?:\r?\nConfigured path: ([^\r\n]+))?/gi)]
+  assert.deepEqual(paths.map(match => match[1]), ['xelatex', 'dvisvgm'])
+  for (const [, name, actual, configured] of paths) {
+    assert.equal(normalized(actual), normalized(realpathSync(file(name))))
+    assert.equal(normalized(configured ?? actual), normalized(file(name)))
+  }
+}
+
+export async function checkProgramGroup(settings, file) {
+  const revoke = settings.getByRole('button', { name: 'Revoke group', exact: true })
+  await revoke.waitFor()
+  assert.equal(await settings.getByText('Run program', { exact: true }).count(), 1)
+  for (const tool of ['xelatex', 'dvisvgm']) {
+    const path = realpathSync(file(tool))
+    assert.ok(await settings.getByText(path, { exact: true }).isVisible(), path)
+    assert.ok(await settings.getByRole('button', { name: 'Revoke access to ' + path, exact: true }).isVisible(), tool)
+  }
+  return revoke
+}
 
 export async function webviewWith(page, text) {
   const deadline = Date.now() + 15000

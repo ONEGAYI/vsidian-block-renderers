@@ -6,7 +6,7 @@ import { messages } from './messages'
 import { compile } from './portable'
 import { ids, programs, resolveAliases, types, type Preferences, type Snapshot, type Type } from './renderers'
 import { readEngine, type Reader, type Runtime } from './runtime'
-import { portableImage } from './svg'
+import { portableImage, SvgFailure } from './svg'
 import { snapshotInputs, systemJob, systemOutput } from './system'
 import { prepareTikz, sourceLimit, systemDocument } from './tikzInput.mjs'
 import { describeError, renderWaveDrom } from './wavedrom'
@@ -82,7 +82,7 @@ function converter(
       const run = await output.run(job)
       signal.throwIfAborted()
       switch (run.status) {
-        case 'ok': return ok(systemOutput(run, colors))
+        case 'ok': return ok(systemOutput(run, colors).svg)
         case 'permission-required':
         case 'denied': return fail('denied')
         case 'timeout':
@@ -135,6 +135,7 @@ function converter(
           } catch (error) {
             if (task.signal.aborted) return fail('cancelled')
             if (id === 'wavedrom') return { ok: false, reason: describeError(error, zh) }
+            if (error instanceof SvgFailure) return { ok: false, reason: error.describe(tikz.engine, zh) }
             return fail(error === 'timeout' ? 'timeout' : 'failed')
           } finally {
             signal.removeEventListener('abort', stop)

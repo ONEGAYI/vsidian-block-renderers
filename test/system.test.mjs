@@ -238,6 +238,70 @@ test('系统失败只定位 XeLaTeX 明确指向 main.tex 的正文，保留各�
     [before + 1, undefined, 1])
 })
 
+test('系统工具无明确 TeX 行号时摘要随语言切换，原始状态和输出留在日志', async t => {
+  const { page, block } = await fixture(t)
+  await page.evaluate(() => { window.allowed = true; return send('system') })
+  for (const [status, en, zh] of [
+    ['missing-output', /did not produce/i, /未生成/],
+    ['limit', /limit/i, /上限/],
+    ['error', /failed/i, /失败/],
+  ]) {
+    await page.evaluate(status => {
+      language('en')
+      window.result = { status, tool: 'dvisvgm',
+        diagnostics: [{ tool: 'dvisvgm', exitCode: 1, stdout: 'Message', stderr: 'Details' }] }
+      mount()
+    }, status)
+    const title = block.locator('strong')
+    assert.match(await title.innerText(), en)
+    assert.match(await title.innerText(), /dvisvgm/)
+    await block.locator('summary').click()
+    await page.evaluate(() => language('zh-cn'))
+    assert.match(await title.innerText(), zh)
+    assert.ok(!(await title.innerText()).includes(status))
+    const log = await block.locator('details[open] > div').textContent()
+    assert.ok(log.includes(status) && log.includes('dvisvgm (1)\nMessage\nDetails'))
+    assert.equal(await block.getByRole('button', { name: '定位错误' }).count(), 0)
+  }
+})
+
+test('系统 TikZ 混排字号：dvisvgm 跨级复用缩放字形，正文可见、弹窗保留变换与本地引用', async t => {
+  const { page, image } = await fixture(t)
+  const scaled = svg.replace('</defs>', '<use id="g1-71" xlink:href="#g3-1" transform="scale(0.8)"/>' +
+    '<use id="g2-71" href="#g1-71" transform="scale(1.25)"/></defs>').replace('<use xlink:href="#g3-1"', '<use xlink:href="#g2-71"')
+  await page.evaluate(value => { window.allowed = true; window.output = value; return send('system') }, scaled)
+  assert.ok((await image.evaluate(inspectWave)).ink > 100)
+  const body = await page.evaluate(text => take(text), documentSource)
+  assert.doesNotMatch(body, /g[12]-71|g3-1/)
+  assert.match(body, /scale\(0\.8\)/)
+  assert.match(body, /scale\(1\.25\)/)
+})
+
+test('SVG 校验失败写明系统引擎和原因，保留两个步骤的输出，复制与展开一致', async t => {
+  const { page, block } = await fixture(t)
+  await page.evaluate(async raw => {
+    Object.defineProperty(navigator, 'clipboard', { value: { async writeText(text) { window.copied = text } } })
+    window.allowed = true
+    window.result = { status: 'ok', outputs: [{ name: 'out.svg', bytes: new TextEncoder().encode(raw) }],
+      diagnostics: [{ tool: 'xelatex', exitCode: 0, stdout: 'Compiled.', stderr: '' },
+        { tool: 'dvisvgm', exitCode: 0, stdout: '', stderr: 'Converted.' }] }
+    await send('system')
+  }, svg.replace('#g3-1', '#missing'))
+  assert.match(await block.innerText(), /System LaTeX.*SVG.*missing/i)
+  await page.evaluate(() => language('zh-cn'))
+  await block.locator('summary').click()
+  const log = await block.locator('details > div').textContent()
+  assert.match(log, /系统 LaTeX.*SVG.*引用[\s\S]*xelatex \(0\)\nCompiled\.[\s\S]*dvisvgm \(0\)\nConverted\./)
+  await block.getByRole('button', { name: '复制日志' }).click()
+  assert.equal(await page.evaluate(() => window.copied), log)
+  assert.equal(await block.getByRole('button', { name: '定位错误' }).count(), 0)
+  await page.evaluate(() => {
+    window.result = { status: 'ok', outputs: [], diagnostics: [{ tool: 'dvisvgm', exitCode: 0, stdout: 'No pages', stderr: '' }] }
+    mount()
+  })
+  assert.match(await block.locator('details').textContent(), /out\.svg[\s\S]*No pages/)
+})
+
 test('系统 SVG 不按本地 ID 的前缀误杀；轮廓与剪裁引用统一改名且仍可绘制', async t => {
   const { page, image } = await fixture(t)
   const raw = svg.replaceAll('g3-1', 'VsidianRuntime')
@@ -279,6 +343,13 @@ test('系统 SVG 只接受静态自包含轮廓；无来源、受限、拒绝和
     '<g id="file:///tmp/path"/>', '<g id="C:\\tmp\\file"/>', '<g id="../private"/>',
     '<g id="g3-1"/>', '<path fill="url(#g3-1)"/>', '<g clip-path="url(#missing)"/>',
     '<g href="url(#g3-1)"/>',
+    '<use id="cycle" href="#cycle"/>',
+    '<use id="a" xlink:href="#b"/><use id="b" href="#a"/>',
+    '<use id="b" href="#g3-1" clip-path="url(#clip)"/><clipPath id="clip"><g><use href="#b"/></g></clipPath>',
+    '<pattern id="ink"><rect fill="url(#ink)"/></pattern>',
+    '<g id="group"/><use id="bad" href="#group"/><use href="#bad"/>',
+    '<use id="bad" href="#g3-1"><use href="#bad"/></use>',
+    '<use id="bad" href="https://example.org/path"/><use href="#bad"/>',
     '<use xlink:href="https://example.org/path"/>',
     '<image href="data:image/svg+xml;base64,AA=="/>', '<image href="data:image/png;base64,AA=="/>',
     '<?xml-stylesheet href="file:///x.css"?>', '<foreignObject/>', '<g fill="url(file:///x)"/>']) {

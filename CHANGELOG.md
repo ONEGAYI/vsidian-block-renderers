@@ -2,6 +2,11 @@
 
 本文件记录 **Vsidian Block Renderers** 的所有用户可见版本变更。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+- 修复系统 LaTeX 绘制混合字号的电路图时误报失败的问题。
+- SVG 校验或解码失败时，显示所用引擎和具体原因，详细日志保留本次编译与转换输出。
+
 ## [0.1.0] - 2026-12-13
 
 Vsidian Block Renderers 首个正式版本，为 Vsidian 1.18+ 提供本地 WaveDrom 与双引擎 TikZ 代码块原位绘图、精准排错、外观定制及多格式导出能力。
