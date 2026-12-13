@@ -5,7 +5,7 @@
   "description": "%extension.description%",
   "version": "0.1.0",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/ONEGAYI/vsidian-block-renderers.git"
@@ -27,10 +27,12 @@
   ],
   "vsidianAddon": {
     "manifestVersion": 1,
-    "api": "^1.8.0"
+    "api": "^1.9.0"
   },
   "main": "./dist/extension.cjs",
   "files": [
+    "LICENSE",
+    "CHANGELOG.md",
     "dist/*.js",
     "dist/*.css",
     "dist/*.cjs",
@@ -54,7 +56,7 @@
     "test:runtime": "node test/installedPortable.mjs",
     "test:settings": "node test/installedSettings.mjs && node test/installedSettings.mjs --light",
     "vscode:prepublish": "npm run typecheck && npm run build",
-    "package": "vsce package --no-dependencies --skip-license --out dist/block-renderers.vsix"
+    "package": "vsce package --no-dependencies --out dist/block-renderers.vsix"
   },
   "devDependencies": {
     "@types/node": "22.20.4",

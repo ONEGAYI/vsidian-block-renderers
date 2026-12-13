@@ -11,7 +11,8 @@
 ![VS Code](https://img.shields.io/badge/VS%20Code-1.82.3%2B-2b1d14?style=flat-square)
 ![WaveDrom](https://img.shields.io/badge/WaveDrom-3.11.1%20%E5%86%85%E7%BD%AE-1a56db?style=flat-square)
 ![TikZ](https://img.shields.io/badge/TikZ-%E4%BE%BF%E6%90%BA%E7%A6%BB%E7%BA%BF%20%C2%B7%20%E7%B3%BB%E7%BB%9F%20LaTeX-0d8a8a?style=flat-square)
-![Version](https://img.shields.io/badge/%E5%BD%93%E5%89%8D%E7%89%88%E6%9C%AC-0.1.0%20%E5%BC%80%E5%8F%91%E7%89%88-7c6858?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v0.1.0-7c6858?style=flat-square)
+![License](https://img.shields.io/badge/License-MIT-62a87c?style=flat-square)
 
 [眼见为实](#眼见为实) · [核心场景](#核心场景) · [极速上手](#极速上手) · [进阶配置与离线迁移](#进阶配置与离线迁移) · [本地构建与发布](#本地构建)
 
@@ -84,7 +85,7 @@
 
 1. **安装扩展**（分别安装配套 Vsidian 本体与本组件）：
    - **Vsidian 本体**：安装 `1.18+` 正式版（提供附加组件 API `1.9.0+`，可从 [Vsidian Releases](https://github.com/ONEGAYI/vsidian/releases) 或 VS Code 扩展市场获取）；更早的 `v1.17.0`（API `1.8.0`）不含配套图形渲染服务，不能替代。
-   - **本组件**：可通过下方[本地构建](#本地构建)生成 `dist/block-renderers.vsix`，或从本仓库 [CI 运行记录](https://github.com/ONEGAYI/vsidian-block-renderers/actions/workflows/ci.yml)下载 `vsix` 产物安装。
+   - **本组件**：从 VS Code 扩展市场搜索安装 **Vsidian Block Renderers**（`ONEGAYI.vsidian-block-renderers`），或从本仓库 [Releases](https://github.com/ONEGAYI/vsidian-block-renderers/releases) 下载 `.vsix` 安装（源码构建见下方[本地构建](#本地构建)）。
 2. **立即画第一张 WaveDrom 波形**：打开仓库样例 [examples/wavedrom/timing.md](examples/wavedrom/timing.md) 或新建 Markdown 笔记贴入 WaveDrom 代码块，离开代码块即刻出图。
 3. **按需启用 TikZ**（两种路线任选其一，打开笔记不会自动触发下载）：
    - **便携引擎**（推荐轻装）：打开 [examples/tikz/portable.md](examples/tikz/portable.md) → 点「前往 TikZ 设置」→ 在「TikZ 运行包」点「下载」→ 返回笔记即可成图。
@@ -172,12 +173,17 @@ npm exec --yes --package=@vscode/vsce@4.1.1 -- npm run package
 - **纯本地渲染，不上传源码**：WaveDrom 与两种 TikZ 引擎都在本机（或 Remote SSH 远端主机）执行，不会把笔记源码发往任何在线渲染服务；仅在你主动下载 TikZ 运行包时联网请求所选下载源。
 - **双引擎二选一，不自动回退**：便携引擎与系统 LaTeX 需按需选择，不会自动切换。便携引擎不读取外部文件，引用外部数据或完整 `\documentclass` 文档请切换至系统 LaTeX；系统引擎在隔离目录运行，可用宏包与字体以[已核验的安装范围](docs/research/r07.md#出图与兼容范围)和 [Remote SSH 支持范围](docs/research/r08.md)为准。
 - **受限模式与显式授权**：VS Code 受限模式下会禁用系统 LaTeX。切换引擎或保存工具路径均不等于授权；首次执行外部程序或读取笔记目录外的文件时会逐项确认，随时可在「Vsidian 设置 → 权限管理」撤销。
-- **版本与兼容提示**：本组件当前为 0.1.0 开发版，需配套 [Vsidian 1.18+](https://github.com/ONEGAYI/vsidian/releases)（附加组件公开 API `1.9.0+`；更早的 `v1.17.0` 仅含 API `1.8.0`，不含所需图形渲染与导出服务）。此前联测基线（VS Code 1.82.3 + Vsidian 开发构建 [`8e1dc668`](https://github.com/ONEGAYI/vsidian/commit/8e1dc668)）与未验范围见 [R14 双引擎联合验证](docs/research/r14.md#受测组合)。
+- **版本与兼容提示**：本组件需配套 [Vsidian 1.18+](https://github.com/ONEGAYI/vsidian/releases)（附加组件公开 API `1.9.0+`；更早的 `v1.17.0` 仅含 API `1.8.0`，不含所需图形渲染与导出服务）。实测平台组合与未验范围见 [R14 双引擎联合验证](docs/research/r14.md#受测组合)。
 
 | 你想了解什么 | 直达入口 |
 | --- | --- |
 | 首版功能范围、缺少资源时的行为与样例索引 | [产品规格与验收样例](docs/specs/block-renderers.md) · [样例目录](examples/) |
+| 版本更新记录与变更说明 | [CHANGELOG.md](CHANGELOG.md) |
 | 为什么只装一个组件、TikZ 为何采用双引擎 | [术语与架构决策](CONTEXT.md) |
 | 实测平台、宿主截图与双引擎联测记录 | [双引擎联合验证（R14）](docs/research/r14.md) |
 | 参与开发或反馈问题 | [双仓任务与依赖](docs/specs/implementation.md) · [GitHub Issues](https://github.com/ONEGAYI/vsidian-block-renderers/issues) |
 | 复用设置、权限、资源或导出能力开发新组件 | [Vsidian 附加组件开发指南](https://github.com/ONEGAYI/vsidian/blob/main/docs/addons/developer-guide.md) |
+
+---
+
+基于 [MIT License](LICENSE) 开源；内置第三方运行依赖许可见打包产物中的 `THIRD-PARTY-NOTICES.txt`。
