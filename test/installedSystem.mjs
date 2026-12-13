@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict'
-import { realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { appearance, documentSource, drawings, preamble, specialist } from './inputSamples.mjs'
 import { displayPaint, inspectWave } from './paint.mjs'
-import { launchInstalled, webviewWith } from './vscode.mjs'
+import { checkProgramGroup, checkSystemPrompt, launchInstalled, webviewWith } from './vscode.mjs'
 
 // 必须预先指定可执行文件的可信目录；自动识别到别的安装时不批准执行。
 const bin = process.env.TEXLIVE_BIN
@@ -14,7 +13,19 @@ const once = process.argv.includes('--once')
 const full = { name: 'full', source: documentSource }
 const colors = process.argv.includes('--appearance')
 const workspace = process.argv.includes('--workspace')
-const samples = workspace ? [drawings.find(item => item.name === 'lab'), full]
+const mixedSizes = { name: 'gate', labels: ['AND'], source: String.raw`\usepackage[american]{circuitikz}
+\usetikzlibrary{positioning}
+\begin{document}
+\begin{circuitikz}[font=\small]
+  \node[and port] (gate) at (0,0) {};
+  \node[above=3pt of gate.north, font=\scriptsize\bfseries] {AND};
+  \draw (gate.in 1) -- ++(-1,0) node[left] {Input A};
+  \draw (gate.in 2) -- ++(-1,0) node[left] {Input B};
+  \draw (gate.out) -- ++(1,0) node[right] {Output};
+\end{circuitikz}
+\end{document}` }
+const glyphs = process.argv.includes('--glyphs')
+const samples = glyphs ? [mixedSizes, full] : workspace ? [drawings.find(item => item.name === 'lab'), full]
   : colors ? [{ name: 'timeline', source: appearance }, full]
   : once || process.argv.includes('--pair') ? [drawings[0], full] : [...drawings, full, ...specialist]
 const fence = sample => ['```tikz', sample.source, '```'].join('\n')
@@ -59,22 +70,22 @@ try {
 
   for (const [index, name] of ['xelatex', 'dvisvgm'].entries()) {
     const configure = button(tools, 'Configure').nth(index)
-    const field = settings.getByRole('textbox', { name: new RegExp('Full path to ' + name, 'i') })
+    const field = settings.getByRole('textbox', { name: new RegExp('Full path to the ' + name, 'i') })
     await configure.click()
     await field.fill('draft')
     await button(settings, 'Auto-detect').click()
-    await settings.getByText(/Path filled in\. Save to apply it\./).waitFor()
+    await settings.getByText(/Candidate path filled in.*save to apply/i).waitFor()
     const candidate = await field.inputValue()
     assert.equal(normalized(candidate), normalized(file(name)))
     await shot(name + '-detected')
-    await button(settings, 'Restore').click()
+    await button(settings, 'Revert').click()
     assert.equal(await field.inputValue(), 'draft')
     await button(settings, 'Cancel').click()
     await configure.click()
     assert.equal(await field.inputValue(), '')
     if (index === 0) await button(settings, 'Auto-detect').click()
     else await field.fill(file(name))
-    if (!index) await settings.getByText(/Path filled in\. Save to apply it\./).waitFor()
+    if (!index) await settings.getByText(/Candidate path filled in.*save to apply/i).waitFor()
     await button(settings, 'Save').click()
     await text(tools, 'Path verified').nth(index).waitFor()
     await button(tools, 'Check again').nth(index).click()
@@ -107,22 +118,18 @@ try {
   assert.equal(await images.count(), 0)
   await shot('pending')
 
-  async function answer(tool, choice) {
-    await page.getByText(new RegExp('to run ' + tool + '\\?', 'i')).waitFor()
-    const content = await page.locator('body').innerText()
-    assert.equal(normalized(content.match(/Source note: ([^\r\n]+)/)[1]), normalized(join(dir, 'notes', 'drawings.md')))
-    assert.equal(normalized(content.match(/Configured path: ([^\r\n]+)/)[1]), normalized(file(tool)))
-    assert.equal(normalized(content.match(/Actual program: ([^\r\n]+)/)[1]), normalized(realpathSync(file(tool))))
-    await shot(tool + '-permission')
-    console.log('Confirming', tool, choice)
+  async function answer(choice) {
+    await checkSystemPrompt(page, join(dir, 'notes', 'drawings.md'), file)
+    await shot('chain-permission')
+    console.log('Confirming xelatex → dvisvgm:', choice)
     await button(page, choice).click()
   }
   await allow.first().click()
-  await answer('xelatex', 'Cancel')
+  await answer('Cancel')
   await text(editor, 'System LaTeX execution was not approved.').waitFor()
   assert.equal(await images.count(), 0)
   await allow.first().click()
-  for (const name of ['xelatex', 'dvisvgm']) await answer(name, once ? 'Allow once' : 'This note only')
+  await answer(once ? 'Run once' : 'Always allow for this note')
   await images.first().waitFor({ timeout: 40000 })
   if (once) assert.equal(await allow.count(), 1)
   else await images.nth(samples.length - 1).waitFor({ timeout: 90000 })
@@ -154,6 +161,20 @@ try {
     if (sample.name === 'pgfplots') assert.ok(details.colors.includes('#008080') && details.uses >= 11)
   }
   await shot('rendered')
+  if (glyphs) {
+    await page.keyboard.press('F8')
+    settings = await webviewWith(page, 'Renderer types')
+    await button(settings, 'Permissions').click()
+    const revokeGroup = await checkProgramGroup(settings, file)
+    await settings.getByRole('combobox', { name: 'External programs: filter by consumer' }).selectOption({ index: 1 })
+    await shot('permissions')
+    await revokeGroup.click()
+    await text(settings, 'No external programs have been approved.').waitFor()
+    await noteTab.click()
+    await allow.nth(1).waitFor()
+    assert.equal(await images.count(), 0)
+    console.log('Revoked both programs together')
+  }
   if (workspace) {
     // 系统图中的汉字为字形轮廓。换成更长的标签，核对解码宽度；完整文档不吃设置导言区。
     const initial = await images.first().evaluate(displayPaint)
@@ -198,7 +219,7 @@ try {
     await shot('popup')
     await page.keyboard.press('Escape')
   }
-  if (!once) {
+  if (!once && !glyphs) {
     await images.last().scrollIntoViewIfNeeded()
     await shot('rendered-tail')
   }

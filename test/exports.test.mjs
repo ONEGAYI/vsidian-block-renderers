@@ -173,6 +173,24 @@ test('导出预检和转换不读取文档终止后的引用；本地图形引�
   session.dispose()
 })
 
+test('系统导出接受缩放字形的前向引用，循环引用返回可读的 SVG 错因', async () => {
+  const { active } = await addon({ 'tikz.engine': 'system' })
+  const session = active.get('tikz').createSession(signal)
+  const run = raw => session.convert(request('\\draw;', { run: async () => ok(raw) }), signal)
+  const scaled = svg.replace('<path', '<use href="#scaled"/><use id="scaled" href="#glyph" transform="scale(1.28)"/><path id="glyph"')
+  const rendered = await run(scaled)
+  assert.ok(rendered.ok, rendered.reason)
+  assert.match(Buffer.from(rendered.bytes).toString(), /scale\(1\.28\)/)
+  const cycle = await run(scaled.replace('#glyph', '#scaled'))
+  assert.equal(cycle.ok, false)
+  assert.match(cycle.reason, /SVG.*cycl|SVG.*循环/i)
+  const indirect = await run(scaled.replace('<use id="scaled"', '<use clip-path="url(#c)" id="scaled"')
+    .replace('</svg>', '<clipPath id="c"><use href="#scaled"/></clipPath></svg>'))
+  assert.equal(indirect.ok, false)
+  assert.match(indirect.reason, /SVG.*cycl|SVG.*循环/i)
+  session.dispose()
+})
+
 test('系统图的恶意 special、错误 XML、编译失败和取消只导致当前围栏返回失败', async () => {
   const { active } = await addon({ 'tikz.engine': 'system' })
   const session = await active.get('tikz').createSession(signal)

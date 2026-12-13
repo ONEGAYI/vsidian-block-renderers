@@ -1,5 +1,25 @@
 const text = (en: string, zh: string) => ({ en, 'zh-cn': zh })
 
+export const svgErrors = {
+  output: text('out.svg was not produced.', '未生成 out.svg。'),
+  encoding: text('out.svg is not valid UTF-8.', 'out.svg 不是有效的 UTF-8 文本。'),
+  size: text('The file exceeds 4,000,000 characters.', '文件超过 4,000,000 字符。'),
+  xml: text('Invalid XML or missing SVG root.', 'XML 无效或缺少 SVG 根元素。'),
+  declaration: text('Unsupported XML declaration or instruction.', '包含不支持的 XML 声明或处理指令。'),
+  text: text('Text was not converted to outlines.', '文字未转换为轮廓。'),
+  element: text('Unsupported element or namespace.', '包含不支持的元素或命名空间。'),
+  attribute: text('Unsupported attribute or value.', '包含不支持的属性或属性值。'),
+  image: text('Invalid or unsupported embedded PNG.', '内嵌 PNG 无效或不受支持。'),
+  id: text('Invalid or duplicate element ID.', '元素 ID 无效或重复。'),
+  external: text('External references are not allowed.', '不允许引用图外资源。'),
+  missing: text('Missing local reference target.', '图内引用的目标不存在。'),
+  target: text('Invalid reference target or link.', '引用类型或目标不匹配。'),
+  cycle: text('Cyclic reference in the diagram.', '图内存在循环引用。'),
+  depth: text('Glyph reference chain exceeds 32 levels.', '字形引用超过 32 层。'),
+  viewBox: text('Missing or invalid viewBox dimensions.', '缺少 viewBox 或尺寸无效。'),
+  decode: text('The image could not be decoded.', '浏览器无法解码图像。'),
+}
+
 export const messages = {
   types: text('Renderer types', '渲染类型'),
   permissions: text('Manage permissions', '管理权限'),
@@ -81,6 +101,10 @@ export const messages = {
   compiling: text('Drawing TikZ…', '正在绘制 TikZ…'),
   timeout: text('TikZ took too long. Simplify the diagram and try again.', 'TikZ 绘制超时，请简化图形后重试。'),
   failed: text('TikZ rendering failed. Check the source and supported packages.', 'TikZ 绘制失败，请检查源码和受支持的宏包。'),
+  missingOutput: text('The program did not produce the expected file.', '程序未生成预期文件。'),
+  executionLimit: text('The job reached a resource or queue limit.', '任务达到资源或队列上限。'),
+  executionExpired: text('The source or permission changed. Render again.', '来源或授权已变化，请重新渲染。'),
+  executionFailed: text('The program failed. See the render log.', '程序执行失败，请查看详细日志。'),
   pack: text('TikZ runtime', 'TikZ 运行包'),
   components: text('No system LaTeX needed — bundled fonts and packages (WASM)', '免安装系统 LaTeX，内置字体与常用宏包（WASM）'),
   migration: text('Resources & migration', '资源与迁移'),

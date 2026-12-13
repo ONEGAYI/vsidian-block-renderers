@@ -1,5 +1,15 @@
 import type { Engine } from './runtime'
 import type { Palette } from './appearance.mjs'
+import { messages, svgErrors } from './messages'
+
+export class SvgFailure extends Error {
+  constructor(readonly reason: keyof typeof svgErrors) { super(svgErrors[reason].en) }
+
+  describe(engine: 'system' | 'portable', zh: boolean) {
+    const locale = zh ? 'zh-cn' : 'en'
+    return messages[engine][locale] + ' · SVG' + (zh ? '：' : ': ') + svgErrors[this.reason][locale]
+  }
+}
 
 const namespace = 'http://www.w3.org/2000/svg'
 const elements = new Set(('svg g defs path rect circle ellipse line polyline polygon text tspan ' +
@@ -12,9 +22,40 @@ const attributes = new Set(('version viewBox width height preserveAspectRatio id
   'patternUnits patternTransform patternContentUnits markerWidth markerHeight marker-end orient refX refY').split(' '))
 const paintServers = ['linearGradient', 'radialGradient', 'pattern']
 const linkTargets = new Map([
-  ['href', ['path']], ['xlink:href', ['path']], ['clip-path', ['clipPath']],
+  ['href', ['path', 'use']], ['xlink:href', ['path', 'use']], ['clip-path', ['clipPath']],
   ['fill', paintServers], ['stroke', paintServers], ['marker-end', ['marker']],
 ])
+
+// 绘制一个元素依赖它的子节点，也依赖字形、剪裁和填充等引用目标。
+// 用拓扑顺序同时检查跨类型的环和字形链长度，不在深层 XML 上递归。
+function checkReferences(elements: Element[], references: Map<Element, Element[]>) {
+  const incoming = new Map<Element, number>()
+  const depths = new Map<Element, number>()
+  for (const node of elements) incoming.set(node, node.parentNode?.nodeType === 1 ? 1 : 0)
+  for (const targets of references.values()) {
+    for (const target of targets) incoming.set(target, incoming.get(target)! + 1)
+  }
+  const ready = elements.filter(node => !incoming.get(node))
+  function visit(node: Element) {
+    const count = incoming.get(node)! - 1
+    incoming.set(node, count)
+    if (!count) ready.push(node)
+  }
+  for (const node of ready) {
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+      if (child.nodeType === 1) visit(child as Element)
+    }
+    for (const target of references.get(node) ?? []) {
+      if (target.localName === 'use') {
+        const depth = (depths.get(node) ?? 1) + 1
+        if (depth > 32) throw new SvgFailure('depth')
+        depths.set(target, Math.max(depths.get(target) ?? 1, depth))
+      }
+      visit(target)
+    }
+  }
+  if (ready.length !== elements.length) throw new SvgFailure('cycle')
+}
 
 // dvisvgm 的 raw special 能写任意 XML。只接受静态绘制子集，拒绝脚本、外部资源、
 // 未识别的命名空间和 CSS。正文只用隔离图片，弹窗拿校验后的完整 SVG。
@@ -51,60 +92,74 @@ function embeddedPng(url: string) {
 }
 
 function picture(svg: string, palette: Palette, fonts?: Engine['fonts'], target: 'image' | 'inline' = 'image'): string {
-  if (svg.length > 4_000_000 || /<!|<\?/.test(svg)) throw Error()
-  const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')
+  if (svg.length > 4_000_000) throw new SvgFailure('size')
+  if (/<!|<\?/.test(svg)) throw new SvgFailure('declaration')
+  let doc: Document
+  try { doc = new DOMParser().parseFromString(svg, 'image/svg+xml') }
+  catch { throw new SvgFailure('xml') }
   const root = doc.documentElement
-  if (root.localName !== 'svg' || (!fonts && root.textContent?.trim())) throw Error()
+  if (root?.localName !== 'svg') throw new SvgFailure('xml')
+  if (!fonts && root.textContent?.trim()) throw new SvgFailure('text')
   const used = new Set<string>()
-  const ids = new Map<string, { name: string; id: string }>()
-  const links: { attr: Attr; key: string }[] = []
-  for (const element of Array.from(doc.getElementsByTagName('*'))) {
+  const ids = new Map<string, { element: Element; id: string }>()
+  const links: { element: Element; attr: Attr; key: string }[] = []
+  const nodes = Array.from(doc.getElementsByTagName('*'))
+  for (const element of nodes) {
     const name = element.localName
     const linked = !fonts && (name === 'use' || name === 'image')
-    if (element.namespaceURI !== namespace || element.prefix || (!elements.has(name) && !linked)) throw Error()
+    if (element.namespaceURI !== namespace || element.prefix || (!elements.has(name) && !linked)) throw new SvgFailure('element')
+    if (!fonts && (name === 'use' || name === 'path') &&
+        Array.from(element.childNodes).some(node => node.nodeType === 1)) throw new SvgFailure('element')
     let href = false
     for (const attr of Array.from(element.attributes)) {
       if (attr.name === 'xmlns' && attr.value === namespace) continue
       if (attr.name === 'xmlns:xlink' && attr.value === 'http://www.w3.org/1999/xlink') continue
       if (linked && (attr.name === 'xlink:href' || attr.name === 'href')) {
-        if (href) throw Error()
+        if (href) throw new SvgFailure('target')
         href = true
         const url = attr.value
         if (name === 'image') {
-          if (!embeddedPng(url)) throw Error()
+          if (!embeddedPng(url)) throw new SvgFailure('image')
         } else {
-          if (!url.startsWith('#')) throw Error()
-          links.push({ attr, key: url.slice(1) })
+          if (!url.startsWith('#')) throw new SvgFailure('external')
+          links.push({ element, attr, key: url.slice(1) })
         }
         continue
       }
-      if (!attributes.has(attr.name)) throw Error()
+      if (!attributes.has(attr.name)) throw new SvgFailure('attribute')
       // 系统工具输出的名字可以来自任意安装环境。仅保留图内唯一身份，
       // 统一重命名，不按工具或宿主的临时目录名判断合法性。
       if (!fonts && attr.name === 'id') {
-        if (!/^[\p{L}\p{N}\p{M}_.-]+$/u.test(attr.value) || ids.has(attr.value)) throw Error()
+        if (!/^[\p{L}\p{N}\p{M}_.-]+$/u.test(attr.value) || ids.has(attr.value)) throw new SvgFailure('id')
         const id = 'br-svg-' + ids.size
-        ids.set(attr.value, { name, id })
+        ids.set(attr.value, { element, id })
         attr.value = id
         continue
       }
       if (!fonts && attr.value.includes('url(')) {
         const key = /^url\(#([^)]+)\)$/.exec(attr.value)?.[1]
-        if (!key) throw Error()
-        links.push({ attr, key })
+        if (!key) throw new SvgFailure('target')
+        links.push({ element, attr, key })
         continue
       }
-      if (!safeValue(attr.value)) throw Error()
+      if (!safeValue(attr.value)) throw new SvgFailure('attribute')
       if (fonts && attr.name === 'font-family' && Object.hasOwn(fonts, attr.value)) used.add(attr.value)
     }
-    if (linked && !href) throw Error()
+    if (linked && !href) throw new SvgFailure('missing')
   }
-  // dvisvgm 可以先引用再定义。禁止悬空引用、引用到图外或将轮廓作剪裁等类型混用。
-  for (const { attr, key } of links) {
+  // dvisvgm 用 use → use → path 复用不同字号。先收齐定义，再按原 ID 校验，
+  // 保留每级的坐标和缩放；其他引用（如剪裁）不能借此指向 use。
+  const references = new Map<Element, Element[]>()
+  for (const { element, attr, key } of links) {
     const target = ids.get(key)
-    if (!target || !linkTargets.get(attr.name)?.includes(target.name)) throw Error()
+    if (!target) throw new SvgFailure('missing')
+    if (!linkTargets.get(attr.name)?.includes(target.element.localName)) throw new SvgFailure('target')
+    const targets = references.get(element)
+    if (targets) targets.push(target.element)
+    else references.set(element, [target.element])
     attr.value = attr.value.startsWith('#') ? '#' + target.id : 'url(#' + target.id + ')'
   }
+  if (links.length) checkReferences(nodes, references)
   // 只把本图用到的锁版 WOFF2 写进 SVG 图片文档；不放宽编辑器 font-src。
   if (fonts && used.size) {
     const style = doc.createElementNS(namespace, 'style')
@@ -113,7 +168,9 @@ function picture(svg: string, palette: Palette, fonts?: Engine['fonts'], target:
     root.insertBefore(style, root.firstChild)
   }
   const box = root.getAttribute('viewBox')?.trim().split(/[\s,]+/).map(Number)
-  if (!box || box.length !== 4 || !box.every(Number.isFinite) || box.slice(2).some(n => n <= 0 || n > 16384)) throw Error()
+  if (!box || box.length !== 4 || !box.every(Number.isFinite) || box.slice(2).some(n => n <= 0 || n > 16384)) {
+    throw new SvgFailure('viewBox')
+  }
   // 把底色写在图中而非页面上，弹窗、SVG 和 PNG 才能保持同一对比度。
   // 放在绘图内容之前，不遮挡用户指定的背景。
   const [x, y, w, h] = box

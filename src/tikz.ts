@@ -1,16 +1,31 @@
-import type { EditorSdk, ExecutionFailure, MountContext, Renderer, Source } from 'vsidian-addon-sdk'
+import type { EditorSdk, ExecutionFailure, ExecutionResult, MountContext, Renderer, Source } from 'vsidian-addon-sdk'
 import { showFailure, type EditorLabels } from './diagnostics'
 import { messages } from './messages'
 import { compile } from './portable'
 import { lookup } from './renderCache'
-import { portableImage } from './svg'
+import { portableImage, SvgFailure } from './svg'
 import { prepareTikz, sourceLimit, type TikzInput } from './tikzInput.mjs'
-import { systemFailure, TexFailure } from './tikzDiagnostics'
+import { systemFailure, TexFailure, toolLog } from './tikzDiagnostics'
 import { systemOutput, systemRunner, type GetCache } from './system'
 import { programs, type Snapshot } from './renderers'
 import type { Engine, Runtime } from './runtime'
 import { resolveAppearance, withTikzAppearance, type Palette } from './appearance.mjs'
-import { applyWidth, showDiagram } from './diagram'
+import { applyWidth, diagramUrl, showDiagram } from './diagram'
+
+type Drawing = { svg: string; save?: () => void }
+
+// 弹窗或复制可能是第一次取图，没有正文的 load 事件可用。命中缓存时无需再次预解码。
+async function snapshotSvg(output: Drawing, signal: AbortSignal): Promise<string> {
+  if (output.save) {
+    const image = new Image()
+    image.src = diagramUrl(output.svg)
+    try { await image.decode() }
+    catch { throw new SvgFailure('decode') }
+    signal.throwIfAborted()
+    output.save()
+  }
+  return output.svg
+}
 
 export function createTikz(sdk: EditorSdk, labels: EditorLabels) {
   type Key = keyof typeof messages
@@ -62,19 +77,31 @@ export function createTikz(sdk: EditorSdk, labels: EditorLabels) {
     })
   }
 
-  function failed(container: HTMLElement, { code, ctx, abort }: Job, reason?: unknown, timeout = false) {
+  function failed(container: HTMLElement, { code, ctx, abort }: Job, reason: unknown, timeout = false,
+    diagnostics: ExecutionResult['diagnostics'] = []) {
     if (abort.signal.aborted) return
+    const retry = () => mount(container, code, ctx, true)
+    const engine = state.effective.tikz.engine === 'system' ? 'system' : 'portable'
+    if (reason instanceof SvgFailure) {
+      const message = (zh: boolean) => reason.describe(engine, zh)
+      const log = (zh: boolean) => [message(zh), ...toolLog(diagnostics)].join('\n')
+      return showFailure(container, ctx, code, labels, { message, log }, retry)
+    }
     const error = reason instanceof TexFailure ? reason : undefined
     const reasonText = error?.message.trim().replace(/\s+/g, ' ')
     const detail = reasonText && reasonText.length > 120 ? reasonText.slice(0, 119) + '…' : reasonText
     const message = timeout ? messages.timeout : detail
       ? { 'zh-cn': 'TikZ 绘制失败：' + detail, en: 'TikZ: ' + detail }
       : messages.failed
-    const log = error?.log.join('\n') || error?.message || (timeout
-      ? { 'zh-cn': '便携引擎渲染超时（超过 12 秒）。', en: 'Portable engine timed out (12 s).' }
-      : { 'zh-cn': '未生成有效的 SVG 图形。', en: 'No valid SVG diagram was produced.' })
-    showFailure(container, ctx, code, labels, { message, log, origin: error?.origin, highlight: error?.message },
-      () => mount(container, code, ctx))
+    const log = error?.log.join('\n') || error?.message || ((zh: boolean) => {
+      if (timeout && engine === 'portable') return zh ? '便携引擎渲染超时（超过 12 秒）。' : 'Portable engine timed out (12 s).'
+      const locale = zh ? 'zh-cn' : 'en'
+      const detail = reason instanceof Error && reason.message ? reason.message : message[locale]
+      return [messages[engine][locale] + ': ' + detail, ...toolLog(diagnostics)].join('\n')
+    })
+    showFailure(container, ctx, code, labels, {
+      message: timeout ? message : error?.summary ?? message, log, origin: error?.origin, highlight: error?.message,
+    }, retry)
   }
 
   function compiling(container: HTMLElement) {
@@ -82,9 +109,11 @@ export function createTikz(sdk: EditorSdk, labels: EditorLabels) {
     labels.set(container, container, messages.compiling)
   }
 
-  function show(container: HTMLElement, job: Job, svg: string) {
+  function show(container: HTMLElement, job: Job, output: Drawing,
+    diagnostics?: ExecutionResult['diagnostics']) {
     labels.clear(container)
-    job.image = showDiagram(container, 'TikZ', svg, state.effective.tikz.width, () => failed(container, job))
+    job.image = showDiagram(container, 'TikZ', output.svg, state.effective.tikz.width,
+      () => failed(container, job, new SvgFailure('decode'), false, diagnostics), output.save)
   }
 
   function prepare(code: string) {
@@ -108,7 +137,7 @@ export function createTikz(sdk: EditorSdk, labels: EditorLabels) {
   // 正文与单图取图串行使用同一条 Worker 队列，单次失败不阻塞后续绘制。
   function portableSvg(
     version: string, input: TikzInput, code: string, source: Source | undefined,
-    signal: AbortSignal, target: 'image' | 'inline',
+    signal: AbortSignal, target: 'image' | 'inline', refresh = false,
   ) {
     const task = queue.then(async () => {
       if (signal.aborted) return
@@ -122,34 +151,33 @@ export function createTikz(sdk: EditorSdk, labels: EditorLabels) {
       }
       const entry = await lookup(sdk, source, signal, {
         code, input: input.source, engine: 'portable', engineVersion: version, palette,
-      })
+      }, refresh)
       if (signal.aborted) return
       const raw = entry?.svg ?? await compile(bundle, input, signal)
       if (signal.aborted) return
       const svg = portableImage(raw, bundle.fonts, palette, target)
-      entry?.save(raw)
-      return svg
+      return { svg, save: entry && !entry.svg ? () => entry.save(raw) : undefined }
     })
     queue = task.then(() => {}, () => {})
     return task
   }
 
-  async function paint(container: HTMLElement, job: Job, version: string, input: TikzInput) {
+  async function paint(container: HTMLElement, job: Job, version: string, input: TikzInput, refresh: boolean) {
     const { code, abort: { signal } } = job
     try {
-      const svg = await portableSvg(version, input, code, job.ctx.source, signal, 'image')
+      const output = await portableSvg(version, input, code, job.ctx.source, signal, 'image', refresh)
       if (signal.aborted) return
-      if (!svg) return fallback(container, code, 'inaccessible', 'runtime')
-      show(container, job, svg)
+      if (!output) return fallback(container, code, 'inaccessible', 'runtime')
+      show(container, job, output)
     } catch (reason) {
       failed(container, job, reason, reason === 'timeout')
     }
   }
 
-  function systemCache(code: string, source: Source, input: TikzInput): GetCache {
+  function systemCache(code: string, source: Source, input: TikzInput, refresh = false): GetCache {
     return (request, engineVersion, files) => lookup(sdk, source, request, {
       code, input: input.source, engine: 'system', engineVersion, palette, files,
-    })
+    }, refresh)
   }
 
   function toolProblem(): Key | undefined {
@@ -163,7 +191,7 @@ export function createTikz(sdk: EditorSdk, labels: EditorLabels) {
     return tool
   }
 
-  function system(container: HTMLElement, job: Job, input: TikzInput) {
+  function system(container: HTMLElement, job: Job, input: TikzInput, refresh: boolean) {
     const { code, ctx: { source }, abort } = job
     const { signal } = abort
     const problem = toolProblem()
@@ -197,21 +225,23 @@ export function createTikz(sdk: EditorSdk, labels: EditorLabels) {
         container.textContent = code
       } else if (kind === 'changed') void run()
       else fileFailure(kind === 'deleted' ? 'not-found' : 'inaccessible', path)
-    }, systemCache(code, source, input))
+    }, systemCache(code, source, input, refresh))
     if (!execute) return fallback(container, code, 'updateHost')
     const run = async (event?: Event) => {
       if (signal.aborted) return
+      let diagnostics: ExecutionResult['diagnostics'] = []
       try {
         // 先同步交出本次真实手势，再替换按钮；初次装载和设置变更只走静默请求。
         const pending = execute(event)
         compiling(container)
         const { result, document, request } = await pending
         if (request.aborted) return
+        if ('diagnostics' in result) diagnostics = result.diagnostics
         if ('reference' in result && result.reference && result.status !== 'no-source') {
           return fileFailure(result.status, result.reference)
         }
         switch (result.status) {
-          case 'ok': return show(container, job, systemOutput(result, palette))
+          case 'ok': return show(container, job, systemOutput(result, palette), diagnostics)
           case 'too-large': return fallback(container, code, 'readLarge')
           case 'permission-required':
           case 'denied':
@@ -226,13 +256,13 @@ export function createTikz(sdk: EditorSdk, labels: EditorLabels) {
           default: return failed(container, job, systemFailure(document, result), result.status === 'timeout')
         }
       } catch (reason) {
-        failed(container, job, reason)
+        failed(container, job, reason, false, diagnostics)
       }
     }
     void run()
   }
 
-  function mount(container: HTMLElement, code: string, ctx: MountContext) {
+  function mount(container: HTMLElement, code: string, ctx: MountContext, refresh = false) {
     mounted.get(container)?.abort.abort()
     const job = { code, ctx, abort: new AbortController() }
     mounted.set(container, job)
@@ -243,7 +273,7 @@ export function createTikz(sdk: EditorSdk, labels: EditorLabels) {
     }, () => mount(container, code, ctx))
     const { runtime, effective: { tikz } } = state
     const input = prepare(code)
-    if (tikz.engine === 'system') return system(container, job, input)
+    if (tikz.engine === 'system') return system(container, job, input, refresh)
     if (input.kind === 'document') return fallback(container, code, 'document', 'system')
     const version = runtime?.version
     if (runtime?.status !== 'ready' || !version) {
@@ -253,7 +283,7 @@ export function createTikz(sdk: EditorSdk, labels: EditorLabels) {
     }
     compiling(container)
     watchSource(ctx.source, job.abort, container)
-    void paint(container, job, version, input)
+    void paint(container, job, version, input, refresh)
   }
 
   // 每次弹窗和刷新只用本次取图的来源。静默预检缺权时不弹窗，也不复用挂载授权。
@@ -295,14 +325,17 @@ export function createTikz(sdk: EditorSdk, labels: EditorLabels) {
             default: throw Error(text('failed'))
           }
         }
-        return systemOutput(result, palette)
+        return await snapshotSvg(systemOutput(result, palette), abort.signal)
       }
       if (input.kind === 'document') throw Error(text('document'))
       if (runtime?.status !== 'ready' || !runtime.version) throw Error(text(runtimeKey(runtime?.status)))
       watchSource(ctx?.source, abort)
-      const svg = await portableSvg(runtime.version, input, code, ctx?.source, abort.signal, 'inline')
-      if (abort.signal.aborted || !svg) throw Error(text('failed'))
-      return svg
+      const output = await portableSvg(runtime.version, input, code, ctx?.source, abort.signal, 'inline')
+      if (abort.signal.aborted || !output) throw Error(text('failed'))
+      return await snapshotSvg(output, abort.signal)
+    } catch (reason) {
+      if (reason instanceof SvgFailure) throw Error(reason.describe(tikz.engine === 'system' ? 'system' : 'portable', chinese()))
+      throw reason
     } finally {
       abort.abort()
       snapshots.delete(abort)

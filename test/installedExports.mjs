@@ -1,9 +1,9 @@
 // 两份 VSIX 和实际导出命令；不接管保存对话框、剪贴板或渲染回调。
 import assert from 'node:assert/strict'
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { launchInstalled, webviewWith } from './vscode.mjs'
+import { checkSystemPrompt, launchInstalled, webviewWith } from './vscode.mjs'
 import { examples, invalid } from './waveExamples.mjs'
 import { appearance } from './inputSamples.mjs'
 
@@ -214,7 +214,7 @@ async function programPaths() {
   for (const [i, tool] of ['xelatex', 'dvisvgm'].entries()) {
     const path = resolve(bin, tool + '.exe')
     await button(group, 'Configure').nth(i).click()
-    await settings.getByRole('textbox', { name: new RegExp('Full path to ' + tool, 'i') }).fill(path)
+    await settings.getByRole('textbox', { name: new RegExp('Full path to the ' + tool, 'i') }).fill(path)
     await button(settings, 'Save').click()
     await text(group, 'Path verified').nth(i).waitFor()
   }
@@ -224,16 +224,8 @@ async function programPaths() {
 // 单图操作独立取图，不把正文的一次性执行授权带入弹窗。
 async function allowForTestNote() {
   await button(editor, 'Allow execution').click()
-  for (const tool of ['xelatex', 'dvisvgm']) {
-    await page.getByText(new RegExp('to run ' + tool + '\\?', 'i')).waitFor()
-    const value = await page.locator('body').innerText()
-    const path = resolve(process.env.TEXLIVE_BIN, tool + '.exe')
-    const shown = pattern => resolve(value.match(pattern)[1]).toLowerCase()
-    assert.equal(shown(/Source note: ([^\r\n]+)/), join(dir, 'notes', 'signals.md').toLowerCase())
-    assert.equal(shown(/Configured path: ([^\r\n]+)/), path.toLowerCase())
-    assert.equal(shown(/Actual program: ([^\r\n]+)/), realpathSync(path).toLowerCase())
-    await button(page, 'This note only').click()
-  }
+  await checkSystemPrompt(page, join(dir, 'notes', 'signals.md'), tool => resolve(process.env.TEXLIVE_BIN, tool + '.exe'))
+  await button(page, 'Always allow for this note').click()
 }
 
 async function system() {

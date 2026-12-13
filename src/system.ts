@@ -2,7 +2,7 @@ import type { DependencyChange, EditorSdk, ExecutionInput, ExecutionJob, Executi
 import { externalFiles, prepareFiles, trackFiles } from './dependencies'
 import type { CacheEntry } from './renderCache'
 import { programs } from './renderers'
-import { systemImage } from './svg'
+import { SvgFailure, systemImage } from './svg'
 import type { Palette } from './appearance.mjs'
 import { systemDocument, type TikzInput } from './tikzInput.mjs'
 
@@ -120,12 +120,15 @@ export function systemRunner(
   }
 }
 
-export function systemOutput(result: Extract<Result, { status: 'ok' }>, palette: Palette) {
-  if ('cached' in result) return systemImage(result.cached, palette)
+export function systemOutput(result: Extract<Result, { status: 'ok' }>, palette: Palette): { svg: string; save?: () => void } {
+  if ('cached' in result) return { svg: systemImage(result.cached, palette) }
   const file = result.outputs.find(output => output.name === 'out.svg')
-  if (!file) throw Error()
-  const raw = new TextDecoder('utf-8', { fatal: true }).decode(file.bytes)
+  if (!file) throw new SvgFailure('output')
+  let raw: string
+  try { raw = new TextDecoder('utf-8', { fatal: true }).decode(file.bytes) }
+  catch { throw new SvgFailure('encoding') }
   const svg = systemImage(raw, palette)
-  result.cache?.save(raw)
-  return svg
+  // 正文在图片实际解码后才提交缓存。只捕获原始 SVG，不保留 XDV 或编译日志。
+  const { cache } = result
+  return { svg, save: cache && (() => cache.save(raw)) }
 }

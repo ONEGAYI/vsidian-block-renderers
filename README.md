@@ -89,7 +89,7 @@
 2. **立即画第一张 WaveDrom 波形**：打开仓库样例 [examples/wavedrom/timing.md](examples/wavedrom/timing.md) 或新建 Markdown 笔记贴入 WaveDrom 代码块，离开代码块即刻出图。
 3. **按需启用 TikZ**（两种路线任选其一，打开笔记不会自动触发下载）：
    - **便携引擎**（推荐轻装）：打开 [examples/tikz/portable.md](examples/tikz/portable.md) → 点「前往 TikZ 设置」→ 在「TikZ 运行包」点「下载」→ 返回笔记即可成图。
-   - **系统 LaTeX**（已装 TeX Live 2025）：在「Vsidian 设置 → 第三方组件 → Vsidian Block Renderers」展开 TikZ，选「系统 LaTeX」，分别配置 XeLaTeX 和 dvisvgm 路径并保存，回到笔记点「允许执行」逐项确认即可。
+   - **系统 LaTeX**（已装 TeX Live 2025）：在「Vsidian 设置 → 第三方组件 → Vsidian Block Renderers」展开 TikZ，选「系统 LaTeX」，分别配置 XeLaTeX 和 dvisvgm 路径并保存，回到笔记点「允许执行」。支持合并确认的 Vsidian 会一次列出尚未授权的程序；旧版可能分别询问。
 
 ### 运行前提速查
 
@@ -172,7 +172,7 @@ npm exec --yes --package=@vscode/vsce@4.1.1 -- npm run package
 
 - **纯本地渲染，不上传源码**：WaveDrom 与两种 TikZ 引擎都在本机（或 Remote SSH 远端主机）执行，不会把笔记源码发往任何在线渲染服务；仅在你主动下载 TikZ 运行包时联网请求所选下载源。
 - **双引擎二选一，不自动回退**：便携引擎与系统 LaTeX 需按需选择，不会自动切换。便携引擎不读取外部文件，引用外部数据或完整 `\documentclass` 文档请切换至系统 LaTeX；系统引擎在隔离目录运行，可用宏包与字体以[已核验的安装范围](docs/research/r07.md#出图与兼容范围)和 [Remote SSH 支持范围](docs/research/r08.md)为准。
-- **受限模式与显式授权**：VS Code 受限模式下会禁用系统 LaTeX。切换引擎或保存工具路径均不等于授权；首次执行外部程序或读取笔记目录外的文件时会逐项确认，随时可在「Vsidian 设置 → 权限管理」撤销。
+- **受限模式与显式授权**：VS Code 受限模式下会禁用系统 LaTeX。切换引擎或保存工具路径均不等于授权；首次执行时请核对系统程序和适用范围，读取越界文件需另外确认。可在「Vsidian 设置 → 权限管理」撤销。
 - **版本与兼容提示**：本组件需配套 [Vsidian 1.18+](https://github.com/ONEGAYI/vsidian/releases)（附加组件公开 API `1.9.0+`；更早的 `v1.17.0` 仅含 API `1.8.0`，不含所需图形渲染与导出服务）。实测平台组合与未验范围见 [R14 双引擎联合验证](docs/research/r14.md#受测组合)。
 
 | 你想了解什么 | 直达入口 |

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
-import { cpSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { diagnosticSource, drawings } from './inputSamples.mjs'
 import { examples, invalid, verifyPaint } from './waveExamples.mjs'
 import { errorInView, inspectWave } from './paint.mjs'
-import { launchInstalled, webviewWith } from './vscode.mjs'
+import { checkSystemPrompt, launchInstalled, webviewWith } from './vscode.mjs'
 
 const recovery = process.argv.includes('--recovery')
 const system = recovery || process.argv.includes('--system')
@@ -44,7 +44,7 @@ async function configure(settings) {
       const path = join(partial, 'xelatex.exe')
       writeFileSync(path, 'Not an executable')
       await button(settings, 'Configure').first().click()
-      const field = settings.getByRole('textbox', { name: /Full path to xelatex/i })
+      const field = settings.getByRole('textbox', { name: /Full path to the xelatex/i })
       await field.fill(path)
       await button(settings, 'Save').click()
       await field.waitFor({ state: 'hidden' })
@@ -58,9 +58,9 @@ async function configure(settings) {
     const tools = settings.locator('.br-engine').last()
     for (const [i, name] of ['xelatex', 'dvisvgm'].entries()) {
       await button(tools, 'Configure').nth(i).click()
-      const field = settings.getByRole('textbox', { name: new RegExp('Full path to ' + name, 'i') })
+      const field = settings.getByRole('textbox', { name: new RegExp('Full path to the ' + name, 'i') })
       await button(settings, 'Auto-detect').click()
-      await settings.getByText(/Path filled in\. Save to apply it\./).waitFor()
+      await settings.getByText(/Candidate path filled in.*save to apply/i).waitFor()
       assert.equal(normalize(await field.inputValue()), normalize(executable(name)))
       await shot('path-' + name)
       await button(settings, 'Save').click()
@@ -89,14 +89,8 @@ async function configure(settings) {
 
 async function approve() {
   await button(editor, 'Allow execution').first().click()
-  for (const name of ['xelatex', 'dvisvgm']) {
-    await page.getByText(new RegExp('to run ' + name + '\\?', 'i')).waitFor()
-    const prompt = await page.locator('body').innerText()
-    assert.equal(normalize(prompt.match(/Source note: ([^\r\n]+)/)[1]), normalize(join(dir, 'notes', 'errors.md')))
-    assert.equal(normalize(prompt.match(/Configured path: ([^\r\n]+)/)[1]), normalize(executable(name)))
-    assert.equal(normalize(prompt.match(/Actual program: ([^\r\n]+)/)[1]), normalize(realpathSync(executable(name))))
-    await button(page, 'This note only').click()
-  }
+  await checkSystemPrompt(page, join(dir, 'notes', 'errors.md'), executable)
+  await button(page, 'Always allow for this note').click()
 }
 
 async function repair(index, before, after) {
