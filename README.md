@@ -11,7 +11,7 @@
 ![VS Code](https://img.shields.io/badge/VS%20Code-1.82.3%2B-2b1d14?style=flat-square)
 ![WaveDrom](https://img.shields.io/badge/WaveDrom-3.11.1%20%E5%86%85%E7%BD%AE-1a56db?style=flat-square)
 ![TikZ](https://img.shields.io/badge/TikZ-%E4%BE%BF%E6%90%BA%E7%A6%BB%E7%BA%BF%20%C2%B7%20%E7%B3%BB%E7%BB%9F%20LaTeX-0d8a8a?style=flat-square)
-![Version](https://img.shields.io/badge/Version-v0.1.1-7c6858?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v0.2.0-7c6858?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-62a87c?style=flat-square)
 
 [眼见为实](#眼见为实) · [核心场景](#核心场景) · [极速上手](#极速上手) · [进阶配置与离线迁移](#进阶配置与离线迁移) · [本地构建与发布](#本地构建)

@@ -4,10 +4,20 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-14
+
+本版本支持系统 LaTeX 在支持动态清单的 Vsidian 宿主（1.21.0 / 附加组件 API 1.10.0 起）上按当前 TeX Live 安装自动发现绘图库、传递依赖和整族字体，并完善缺失提示以区分未安装、白名单限制、加载失败与无法核实；旧版宿主沿用 0.1.1 的固定范围。
+
+### 新功能
+
+**按当前 TeX Live 安装动态发现绘图库与字体**（[#22](https://github.com/ONEGAYI/vsidian-block-renderers/pull/22)）
+
+- 系统 LaTeX 在支持动态清单的 Vsidian 宿主上按真实工具路径读取 TeX Live 包数据库（精简安装仅按目录文件索引发现），自动加载 TikZ/PGF 库、绘图包、传递依赖和整族字体，换用其他库、字号或字形不再依赖样例图恰好用过哪些文件。
+- 更新 TeX Live 安装后点「重新检测」并回到图表「重新渲染」即可生效，依赖变化时会重新请求执行授权；旧版宿主缺少动态清单接口时仍沿用 `0.1.1` 的固定范围，便携渲染不查询系统安装。
+
 ### 改进
 
-- 系统 LaTeX 在支持动态清单的 Vsidian 宿主上按当前 TeX Live 安装加载绘图包、传递依赖和整族字体，换用其他 TikZ 库、字号或字形不再依赖样例图恰好用过哪些文件。
-- 找不到库、宏包或字体时，区分当前安装未找到、已安装但未列入渲染白名单、已列入但加载失败和无法核实。保留原始日志与源码行号。
+- 找不到库、宏包或字体时，在正文、取图与导出诊断中明确区分「当前 TeX Live 安装中未找到」「已安装，但不在渲染白名单」「已在渲染白名单但加载失败」和「无法核实」，保留原始日志与可确认的源码行号（[#22](https://github.com/ONEGAYI/vsidian-block-renderers/pull/22)）。
 
 ## [0.1.1] - 2026-12-14
 
@@ -60,4 +70,5 @@ Vsidian Block Renderers 首个正式版本，为 Vsidian 1.18+ 提供本地 Wave
 
 <!-- 变更链接 -->
 [0.1.1]: https://github.com/ONEGAYI/vsidian-block-renderers/compare/v0.1.0...v0.1.1
+[0.2.0]: https://github.com/ONEGAYI/vsidian-block-renderers/compare/v0.1.1...v0.2.0
 [0.1.0]: https://github.com/ONEGAYI/vsidian-block-renderers/commits/v0.1.0
