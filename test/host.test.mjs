@@ -1,6 +1,99 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { register } from './register.mjs'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+
+async function installed(t) {
+  const root = await mkdtemp(join(tmpdir(), 'block-tex-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const profiles = new Map(), topics = new Map()
+  const { definition } = await register()
+  definition.setup({
+    channel: { handle(topic, handler) { topics.set(topic, handler) } },
+    settings: { registerDefinitions() {}, registerPage() {}, get: () => ({ values: {}, sources: {} }), onChanged() {} },
+    tools: {
+      register() { return false },
+      registerDynamic(tool, profile, resolve) { profiles.set(tool, { profile, resolve }); return true },
+      async check(tool) { return { tool, status: 'unconfigured' } }, onChanged() {},
+    },
+  })
+  const bin = join(root, 'bin', 'platform')
+  await mkdir(bin, { recursive: true })
+  const put = async (file, data = '') => {
+    const target = join(root, file)
+    await mkdir(dirname(target), { recursive: true })
+    await writeFile(target, data)
+  }
+  const inventory = async (tool, refresh = false) => {
+    const entry = profiles.get(tool)
+    assert.ok(entry, '已登记动态清单')
+    return [...entry.profile.runtime, ...await entry.resolve(join(bin, tool), refresh)]
+  }
+  return { root, put, inventory, topics }
+}
+
+test('按安装包发现任意 TikZ 库及传递依赖，双阶段加载整族字体，缺可选包不影响其余图', async t => {
+  const { put, inventory } = await installed(t)
+  const lib = 'texmf-dist/tex/generic/newdrawing/tikzlibraryfuture.code.tex'
+  const dep = 'texmf-dist/tex/latex/extra/new.sty'
+  const support = 'texmf-dist/tex/latex/extra/support.ltx'
+  const font = 'texmf-dist/fonts/opentype/public/lm/lmroman23-new.otf'
+  const custom = 'texmf-dist/fonts/opentype/public/diagram/future.otf'
+  const metric = 'texmf-dist/fonts/tfm/public/cm/cmfuture.tfm'
+  const outline = 'texmf-dist/fonts/type1/public/amsfonts/cm/cmfuture.pfb'
+  const missing = 'texmf-dist/tex/latex/extra/removed.sty'
+  const unrelated = 'texmf-dist/tex/latex/unrelated/foreign.sty'
+  for (const file of [lib, dep, support, font, custom, metric, outline, unrelated]) await put(file)
+  await put('tlpkg/texlive.tlpdb', [
+    'name drawing', 'depend extra', 'runfiles size=100', ' ' + lib, ' texmf-dist/tex/generic/newdrawing/../../bad.sty',
+    ' doc/manual.pdf', '', 'name extra', 'depend drawing', 'depend diagram', 'runfiles size=3', ' ' + dep, ' ' + missing, ' ' + support,
+    '', 'name diagram', 'runfiles size=1', ' ' + custom,
+    '', 'name lm', 'runfiles size=3', ' ' + font, ' ' + metric, ' ' + outline, '',
+    'name unrelated', 'runfiles size=1', ' ' + unrelated, '',
+  ].join('\n'))
+  const x = await inventory('xelatex')
+  const d = await inventory('dvisvgm')
+  for (const file of [font, custom, metric]) for (const list of [x, d]) assert.ok(list.includes('../../' + file), file)
+  for (const file of [lib, dep, support]) assert.ok(x.includes('../../' + file), file)
+  assert.ok(d.includes('../../' + outline))
+  assert.ok(!d.includes('../../' + lib))
+  assert.ok(!x.some(f => /foreign|removed|bad\.sty|manual|circuitikz\.sty|lmroman10-/.test(f)))
+  assert.equal(new Set(x).size, x.length)
+  await put(missing)
+  assert.ok((await inventory('xelatex', true)).includes('../../' + missing))
+})
+
+test('按执行机实物和本步清单区分未装、未放行与已放行；只允许查询 TeX 文件名', async t => {
+  const { put, inventory, topics } = await installed(t)
+  const folder = 'texmf-dist/tex/generic/pgf'
+  const file = 'tikzlibraryfresh.code.tex'
+  await put(folder + '/' + file)
+  await put('texmf-dist/fonts/opentype/public/else/extra.otf')
+  await put('texmf-dist/tex/latex/other/outside.sty')
+  await put('texmf-dist/ls-R', [
+    './tex/generic/pgf:', file, 'tikzlibrarygone.code.tex', '',
+    './tex/latex/other:', 'outside.sty', './fonts/opentype/public/else:', 'extra.otf', '',
+  ].join('\n'))
+  const check = topics.get('tikz.dependency')
+  assert.equal(typeof check, 'function')
+  assert.equal(await check({ tool: 'xelatex', file }), 'unknown')
+  assert.ok((await inventory('xelatex')).includes('../../' + folder + '/' + file))
+  await inventory('dvisvgm')
+  assert.equal(await check({ tool: 'xelatex', file }), 'included')
+  assert.equal(await check({ tool: 'xelatex', file: 'tikzlibrarygone.code.tex' }), 'absent')
+  assert.equal(await check({ tool: 'xelatex', file: 'outside.sty' }), 'excluded')
+  assert.equal(await check({ tool: 'dvisvgm', file: 'extra.otf' }), 'excluded')
+  await put('texmf-dist/tex/generic/new/tikzlibrarysecond.code.tex')
+  await put('texmf-dist/ls-R', './tex/generic/new:\ntikzlibrarysecond.code.tex\n')
+  const next = await inventory('xelatex')
+  assert.ok(next.includes('../../texmf-dist/tex/generic/new/tikzlibrarysecond.code.tex'))
+  assert.ok(!next.includes('../../' + folder + '/' + file))
+  for (const file of ['../outside.sty', 'C:/temp/extra.otf', 'thing.exe', 'foo', null]) {
+    assert.equal(await check({ tool: 'xelatex', file }), 'unknown')
+  }
+})
 
 test('由 Vsidian 决定何时启用页面，扩展释放注册句柄', async () => {
   const { definition, subscriptions, disposed } = await register()

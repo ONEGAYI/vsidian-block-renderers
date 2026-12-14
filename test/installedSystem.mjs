@@ -14,22 +14,31 @@ const full = { name: 'full', source: documentSource }
 const colors = process.argv.includes('--appearance')
 const workspace = process.argv.includes('--workspace')
 const mixedSizes = { name: 'gate', labels: ['AND'], source: String.raw`\usepackage[american]{circuitikz}
-\usetikzlibrary{positioning}
+\usetikzlibrary{positioning,fit,backgrounds,matrix}
+\setsansfont{lmsans10-regular.otf}
 \begin{document}
 \begin{circuitikz}[font=\small]
   \node[and port] (gate) at (0,0) {};
-  \node[above=3pt of gate.north, font=\scriptsize\bfseries] {AND};
+  \node[above=3pt of gate.north, font=\scriptsize\bfseries] (title) {AND};
+  \node[draw=blue,dashed,fit=(gate)(title),inner sep=4pt] {};
+  \node[below=6pt of gate.south,font=\sffamily] {C2};
   \draw (gate.in 1) -- ++(-1,0) node[left] {Input A};
   \draw (gate.in 2) -- ++(-1,0) node[left] {Input B};
   \draw (gate.out) -- ++(1,0) node[right] {Output};
 \end{circuitikz}
 \end{document}` }
 const glyphs = process.argv.includes('--glyphs')
-const samples = glyphs ? [mixedSizes, full] : workspace ? [drawings.find(item => item.name === 'lab'), full]
+const diagnostics = process.argv.includes('--inventory')
+const samples = diagnostics || glyphs ? [mixedSizes, full] : workspace ? [drawings.find(item => item.name === 'lab'), full]
   : colors ? [{ name: 'timeline', source: appearance }, full]
   : once || process.argv.includes('--pair') ? [drawings[0], full] : [...drawings, full, ...specialist]
 const fence = sample => ['```tikz', sample.source, '```'].join('\n')
-const note = ['# Drawings', ...samples.map(fence), 'End'].join('\n\n')
+const failures = diagnostics ? [
+  { source: '\\usetikzlibrary{brmissing}\\draw (0,0) circle(1);', expected: /tikzlibrarybrmissing\.code\.tex was not found/ },
+  { source: '\\usepackage{lipsum}\\draw (0,0) circle(1);', expected: /lipsum\.sty is installed but not on/ },
+  { source: '\\setmainfont{brmissing.otf}\\draw (0,0) circle(1);', expected: /brmissing\.otf was not found/ },
+] : []
+const note = ['# Drawings', ...samples.map(fence), ...failures.map(fence), 'End'].join('\n\n')
 const { app, page, dir } = await launchInstalled({ 'drawings.md': note }, { customDialogs: true })
 const watchdog = setTimeout(() => { console.error('Profile timeout'); process.exit(1) }, 180000)
 const shot = name => page.screenshot({ path: join(dir, name + '.jpg'), type: 'jpeg', quality: 74, scale: 'css' })
@@ -154,6 +163,7 @@ try {
       if (index === 0) assert.ok(paint.orange > 100 && paint.overflow === 0 && paint.width < paint.naturalWidth)
     }
     assert.ok(result.ink > 80 && !details.privatePath)
+    if (sample === mixedSizes) assert.ok(details.colors.includes('#00f'), 'fit 边框未画出')
     if (sample.math || sample.labels) assert.ok(details.uses >= 4)
     if (sample.name === 'circuitikz') {
       assert.ok(details.colors.some(c => /^#(?:00f|0000ff)$/i.test(c)) && details.colors.some(c => /^#(?:f00|ff0000)$/i.test(c)))
@@ -161,6 +171,17 @@ try {
     if (sample.name === 'pgfplots') assert.ok(details.colors.includes('#008080') && details.uses >= 11)
   }
   await shot('rendered')
+  if (diagnostics) {
+    const errors = editor.locator('strong:visible')
+    await editor.locator('details:visible').nth(failures.length - 1).waitFor({ timeout: 90000 })
+    console.log('Diagnostics:', await errors.allTextContents())
+    await shot('inventory')
+    for (const [i, { expected }] of failures.entries()) {
+      const actual = await errors.nth(i).innerText()
+      if (!expected.test(actual)) console.log('Compiler output:', (await editor.locator('details').nth(i).textContent()).slice(-1800))
+      assert.match(actual, expected)
+    }
+  }
   if (glyphs) {
     await page.keyboard.press('F8')
     settings = await webviewWith(page, 'Renderer types')

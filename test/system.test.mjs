@@ -35,7 +35,11 @@ async function fixture(t) {
     }
     const pending = factory({
       locale: { get: () => lang, onChange(fn) { changed = fn; return () => { changed = undefined } } },
-      channel: { request(topic) {
+      channel: { request(topic, data) {
+        if (topic === 'tikz.dependency') {
+          window.lookup = data
+          return Promise.resolve({ ok: true, result: window.installation })
+        }
         if (topic !== 'renderers.watch') throw Error(topic)
         return new Promise(resolve => { deliver = resolve })
       } },
@@ -171,6 +175,38 @@ test('程序路径已存但缺运行依赖或执行时未就绪，提示检查�
   await assert.rejects(page.evaluate(text => take(text), documentSource), /took too long/)
   await page.evaluate(() => { window.result = undefined; mount() })
   assert.ok((await image.evaluate(inspectWave)).ink > 100)
+})
+
+test('系统缺库和缺字体显示实际清单判定、原始日志与对应行，未知不臆断', async t => {
+  const { page, block } = await fixture(t)
+  await page.evaluate(() => { window.allowed = true; return send('system') })
+  for (const [tool, installation, error, file, message] of [
+    ['xelatex', 'excluded', "Package tikz Error: I did not find the tikz library 'fit'. I look\ned for files", 'tikzlibraryfit.code.tex', '已安装，但不在渲染白名单'],
+    ['xelatex', 'absent', "LaTeX Error: File `future.sty' not found.", 'future.sty', '未找到'],
+    ['xelatex', 'included', 'Package fontspec Error: The font "example.otf" cannot be found.', 'example.otf', '已在渲染白名单'],
+    ['xelatex', 'absent', 'Package fontspec Error:\n(fontspec)  The font "brmissing" cannot be found;\nl.13 \\setmainfont{brmissing.otf}', 'brmissing.otf', '未找到'],
+    ['xelatex', 'excluded', 'Font \\foo=cmex17 at 12.0pt not loadable: Metric (TFM) file not found.', 'cmex17.tfm', '已安装，但不在渲染白名单'],
+    ['dvisvgm', 'excluded', "ERROR: can't find font file 'cmr5.pfb'", 'cmr5.pfb', '已安装，但不在渲染白名单'],
+    ['xelatex', 'unknown', "Package pgf Error: I did not find the pgf library 'arrows'.", 'pgflibraryarrows.code.tex', '无法核实'],
+  ]) {
+    await page.evaluate(({ tool, installation, error, code }) => {
+      window.installation = installation
+      window.result = { status: 'error', tool, diagnostics: [
+        { tool, exitCode: 1, stdout: './main.tex:13: ' + error, stderr: '' },
+      ] }
+      language('zh-cn')
+      mount(code)
+    }, { tool, installation, error, code: diagnosticSource })
+    await block.locator('strong').waitFor()
+    const text = await block.innerText()
+    assert.ok(text.includes(message) && text.includes(file), text)
+    assert.deepEqual(await page.evaluate(() => lookup), { tool, file })
+    if (tool === 'xelatex') assert.match(text, /第 3 行/)
+    await block.locator('summary').click()
+    assert.ok((await block.innerText()).includes(error))
+    await page.evaluate(() => language('en'))
+    assert.match(await block.innerText(), /TeX Live|allowlist/)
+  }
 })
 
 test('系统失败只定位 XeLaTeX 明确指向 main.tex 的正文，保留各步日志；重新渲染不传授权手势', async t => {

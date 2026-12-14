@@ -5,7 +5,7 @@ import { compile } from './portable'
 import { lookup } from './renderCache'
 import { portableImage, SvgFailure } from './svg'
 import { prepareTikz, sourceLimit, type TikzInput } from './tikzInput.mjs'
-import { systemFailure, TexFailure, toolLog } from './tikzDiagnostics'
+import { dependencyError, systemFailure, TexFailure, toolLog, type DependencyLookup } from './tikzDiagnostics'
 import { systemOutput, systemRunner, type GetCache } from './system'
 import { programs, type Snapshot } from './renderers'
 import type { Engine, Runtime } from './runtime'
@@ -31,6 +31,10 @@ export function createTikz(sdk: EditorSdk, labels: EditorLabels) {
   type Key = keyof typeof messages
   type Job = { code: string; ctx: MountContext; abort: AbortController; image?: HTMLImageElement }
   const chinese = () => sdk.locale?.get().startsWith('zh') ?? false
+  const check: DependencyLookup = async query => {
+    const reply = await sdk.channel.request('tikz.dependency', query)
+    return reply.ok ? reply.result : 'unknown'
+  }
   const text = (key: Key) => messages[key][chinese() ? 'zh-cn' : 'en']
   const fileLabel = (key: Key) => (zh: boolean) =>
     messages[key][zh ? 'zh-cn' : 'en'].replace(/[。.]$/, '') + (zh ? '：' : ': ')
@@ -99,8 +103,11 @@ export function createTikz(sdk: EditorSdk, labels: EditorLabels) {
       const detail = reason instanceof Error && reason.message ? reason.message : message[locale]
       return [messages[engine][locale] + ': ' + detail, ...toolLog(diagnostics)].join('\n')
     })
+    const summary = error?.summary
     showFailure(container, ctx, code, labels, {
-      message: timeout ? message : error?.summary ?? message, log, origin: error?.origin, highlight: error?.message,
+      message: timeout ? message : summary ?? message,
+      log: summary && typeof log === 'string' ? zh => summary(zh) + '\n' + log : log,
+      origin: error?.origin, highlight: error?.message,
     }, retry)
   }
 
@@ -253,7 +260,11 @@ export function createTikz(sdk: EditorSdk, labels: EditorLabels) {
           case 'unconfigured':
           case 'unavailable': return fallback(container, code, 'toolUnavailable', 'tool')
           case 'no-source': return fallback(container, code, 'noSource')
-          default: return failed(container, job, systemFailure(document, result), result.status === 'timeout')
+          default: {
+            const error = await systemFailure(document, result, check)
+            if (!request.aborted) failed(container, job, error, result.status === 'timeout')
+            return
+          }
         }
       } catch (reason) {
         failed(container, job, reason, false, diagnostics)
@@ -322,7 +333,7 @@ export function createTikz(sdk: EditorSdk, labels: EditorLabels) {
             case 'no-source': throw Error(text('noSource'))
             case 'unavailable':
             case 'unconfigured': throw Error(text('toolUnavailable'))
-            default: throw Error(text('failed'))
+            default: throw Error((await dependencyError(result, check))?.(chinese()) ?? text('failed'))
           }
         }
         return await snapshotSvg(systemOutput(result, palette), abort.signal)

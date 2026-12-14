@@ -12,15 +12,28 @@ execFileSync('tar.exe', ['-xf', resolve('dist/block-renderers.vsix'), '-C', root
 const extension = join(root, 'extension')
 const { definition } = await register('linux', join(extension, 'dist/extension.cjs'))
 const profiles = {}
+const resolvers = new Map()
 definition.setup({
   channel: { handle() {} }, settings: { registerDefinitions() {}, registerPage() {}, onChanged() {} },
   tools: {
-    register(tool, profile) { profiles[tool] = profile; return true },
+    registerDynamic(tool, profile, discover) {
+      profiles[tool] = profile
+      resolvers.set(tool, discover)
+      return true
+    },
     async check(tool) { return { tool, status: 'unconfigured' } },
     onChanged() {},
   },
 })
 assert.deepEqual(Object.keys(profiles), ['xelatex', 'dvisvgm'])
+// 授权夹具必须绑定待传输的 Linux 安装内容，不能用开发机或旧版静态清单。
+const installation = join(root, 'installation')
+mkdirSync(installation)
+execFileSync('tar.exe', ['-xf', resolve(process.argv[2]), '-C', installation], { windowsHide: true })
+for (const [tool, discover] of resolvers) {
+  const extra = await discover(join(installation, 'bin/x86_64-linux', tool), false)
+  profiles[tool].runtime.push(...extra)
+}
 assert(!profiles.xelatex.runtime.some(file => file.endsWith('.dll')))
 writeFileSync(join(root, 'profiles.json'), JSON.stringify(profiles))
 copyFileSync('test/remoteExternal.cjs', join(root, 'suite.cjs'))
