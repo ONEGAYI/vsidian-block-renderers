@@ -4,19 +4,24 @@ import { register } from './register.mjs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import * as fs from 'node:fs/promises'
 
-async function installed(t) {
+async function installed(t, fileSystem) {
   const root = await mkdtemp(join(tmpdir(), 'block-tex-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   const profiles = new Map(), topics = new Map()
-  const { definition } = await register()
+  const checked = []
+  let engine = 'portable', settingsChanged, toolChanged
+  const { definition } = await register(process.platform, undefined, fileSystem)
   definition.setup({
     channel: { handle(topic, handler) { topics.set(topic, handler) } },
-    settings: { registerDefinitions() {}, registerPage() {}, get: () => ({ values: {}, sources: {} }), onChanged() {} },
+    settings: { registerDefinitions() {}, registerPage() {}, get: () => ({ values: { 'tikz.engine': engine }, sources: {} }),
+      onChanged(fn) { settingsChanged = fn } },
     tools: {
       register() { return false },
       registerDynamic(tool, profile, resolve) { profiles.set(tool, { profile, resolve }); return true },
-      async check(tool) { return { tool, status: 'unconfigured' } }, onChanged() {},
+      async check(tool) { checked.push(tool); return { tool, status: 'unconfigured' } },
+      onChanged(fn) { toolChanged = fn },
     },
   })
   const bin = join(root, 'bin', 'platform')
@@ -26,13 +31,85 @@ async function installed(t) {
     await mkdir(dirname(target), { recursive: true })
     await writeFile(target, data)
   }
-  const inventory = async (tool, refresh = false) => {
+  const inventory = async (tool, refresh = false, folder = bin) => {
     const entry = profiles.get(tool)
     assert.ok(entry, '已登记动态清单')
-    return [...entry.profile.runtime, ...await entry.resolve(join(bin, tool), refresh)]
+    return [...entry.profile.runtime, ...await entry.resolve(join(folder, tool), refresh)]
   }
-  return { root, put, inventory, topics }
+  const approve = (tool, folder = bin) => toolChanged({ tool, path: join(folder, tool), status: 'available' })
+  return { root, put, inventory, topics, approve, checked, system() { engine = 'system'; settingsChanged() } }
 }
+
+test('便携模式不预扫系统安装，仅在切向系统时启动检查', async t => {
+  const { checked, system } = await installed(t)
+  assert.deepEqual(checked, [])
+  system()
+  system()
+  assert.deepEqual(checked, ['xelatex', 'dvisvgm'])
+})
+
+test('索引没变也须剔除已经卸载的可选包，保留基础绘图；重装后无需重启', async t => {
+  const { root, inventory, put } = await installed(t)
+  const optional = 'texmf-dist/tex/latex/circuitikz/circuitikz.sty'
+  const base = 'texmf-dist/tex/latex/pgf/tikz.sty'
+  await put('tlpkg/texlive.tlpdb', 'name pgf\nrunfiles size=2\n ' + optional + '\n ' + base + '\n')
+  await put(optional)
+  await put(base)
+  assert.ok((await inventory('xelatex')).includes('../../' + optional))
+  await rm(join(root, optional))
+  const after = await inventory('xelatex')
+  assert.ok(!after.includes('../../' + optional) && after.includes('../../' + base))
+  await put(optional)
+  assert.ok((await inventory('xelatex')).includes('../../' + optional))
+})
+
+test('同根并发复查共享读取，相同清单的并发绘图不会让诊断过期', async t => {
+  let opens = 0, entered, release
+  const reading = new Promise(resolve => { entered = resolve })
+  const resume = new Promise(resolve => { release = resolve })
+  const { topics, put, approve, inventory } = await installed(t, {
+    ...fs,
+    async open(...args) {
+      if (args[0].endsWith('ls-R')) { entered(); await resume }
+      else opens++
+      return fs.open(...args)
+    },
+  })
+  await put('tlpkg/texlive.tlpdb', 'name pgf\nrunfiles size=1\n texmf-dist/tex/generic/pgf/a.tex\n')
+  await put('texmf-dist/ls-R', './tex/generic/pgf:\na.tex\n')
+  await Promise.all([inventory('xelatex', true), inventory('dvisvgm', true)])
+  assert.equal(opens, 1, '同一安装只读取一次包数据库')
+  const tool = 'xelatex'
+  approve(tool)
+  await inventory(tool)
+  const diagnostic = topics.get('tikz.dependency')({ tool, file: 'missing.sty' })
+  await reading
+  await inventory(tool)
+  release()
+  assert.equal(await diagnostic, 'absent')
+})
+
+test('诊断不采信未核验或已切换的程序路径；清单和磁盘有实物时不能因索引滞后误报缺失', async t => {
+  const { root, topics, inventory, put, approve } = await installed(t)
+  const file = 'tikzlibraryadded.code.tex', tool = 'xelatex'
+  const path = 'texmf-dist/tex/generic/pgf/' + file
+  await put('tlpkg/texlive.tlpdb', 'name pgf\nrunfiles size=1\n ' + path + '\n')
+  await put(path)
+  await put('texmf-dist/ls-R', './tex/generic/pgf:\nother.tex\n')
+  const check = topics.get('tikz.dependency')
+  await inventory(tool)
+  assert.equal(await check({ tool, file }), 'unknown')
+  approve(tool)
+  assert.equal(await check({ tool, file }), 'included')
+  const other = join(root, 'second/bin/platform')
+  await put('second/texmf-dist/ls-R', './tex/generic/pgf:\nother.tex\n')
+  await inventory(tool, true, other)
+  assert.equal(await check({ tool, file }), 'included')
+  approve(tool, other)
+  await inventory(tool, false, other)
+  await inventory(tool, true)
+  assert.equal(await check({ tool, file }), 'absent')
+})
 
 test('按安装包发现任意 TikZ 库及传递依赖，双阶段加载整族字体，缺可选包不影响其余图', async t => {
   const { put, inventory } = await installed(t)
@@ -66,7 +143,7 @@ test('按安装包发现任意 TikZ 库及传递依赖，双阶段加载整族�
 })
 
 test('按执行机实物和本步清单区分未装、未放行与已放行；只允许查询 TeX 文件名', async t => {
-  const { put, inventory, topics } = await installed(t)
+  const { put, inventory, topics, approve } = await installed(t)
   const folder = 'texmf-dist/tex/generic/pgf'
   const file = 'tikzlibraryfresh.code.tex'
   await put(folder + '/' + file)
@@ -81,6 +158,8 @@ test('按执行机实物和本步清单区分未装、未放行与已放行；�
   assert.equal(await check({ tool: 'xelatex', file }), 'unknown')
   assert.ok((await inventory('xelatex')).includes('../../' + folder + '/' + file))
   await inventory('dvisvgm')
+  approve('xelatex')
+  approve('dvisvgm')
   assert.equal(await check({ tool: 'xelatex', file }), 'included')
   assert.equal(await check({ tool: 'xelatex', file: 'tikzlibrarygone.code.tex' }), 'absent')
   assert.equal(await check({ tool: 'xelatex', file: 'outside.sty' }), 'excluded')
@@ -276,7 +355,7 @@ test('两步固定工具链只登记相对安装清单；工具状态变更时�
       registerDefinitions(defs) {
         assert.deepEqual(Array.from(defs.find(d => d.key === 'tikz.engine').enum), ['portable', 'system'])
       },
-      registerPage() {}, get: () => ({ values: {}, sources: {} }), onChanged() {},
+      registerPage() {}, get: () => ({ values: { 'tikz.engine': 'system' }, sources: {} }), onChanged() {},
     },
     tools: {
       register(tool, profile) { profiles.set(tool, profile); return true },

@@ -14,7 +14,7 @@ const { definition } = await register('linux', join(extension, 'dist/extension.c
 const profiles = {}
 const resolvers = new Map()
 definition.setup({
-  channel: { handle() {} }, settings: { registerDefinitions() {}, registerPage() {}, onChanged() {} },
+  channel: { handle() {} }, settings: { registerDefinitions() {}, registerPage() {}, onChanged() {}, get: () => ({ values: {} }) },
   tools: {
     registerDynamic(tool, profile, discover) {
       profiles[tool] = profile

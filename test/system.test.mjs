@@ -38,7 +38,7 @@ async function fixture(t) {
       channel: { request(topic, data) {
         if (topic === 'tikz.dependency') {
           window.lookup = data
-          return Promise.resolve({ ok: true, result: window.installation })
+          return Promise.resolve({ ok: true, result: data.file === 'tikzlibraryarrows.spaced.code.tex' ? 'absent' : window.installation })
         }
         if (topic !== 'renderers.watch') throw Error(topic)
         return new Promise(resolve => { deliver = resolve })
@@ -124,6 +124,8 @@ test('显式切换才请求系统执行，原来源与真实手势直达 V12；�
   assert.deepEqual(job.steps, [{ tool: 'xelatex', outputs: ['main.xdv'] }, { tool: 'dvisvgm', outputs: ['out.svg'] }])
   assert.equal(job.inputs.length, 1)
   assert.equal(job.inputs[0].name, 'main.tex')
+  assert.ok(job.inputs[0].text.includes('\\IfFontExistsTF{FandolSong-Regular.otf}{\\setmainfont{FandolSong-Regular.otf}}{}'),
+    '缺少可选中文字体时沿用文档类默认字体')
   assert.ok(job.inputs[0].text.includes('\\def\\Stamp{system}') && !job.inputs[0].text.includes('PORTABLE'))
   assert.ok((await image.evaluate(inspectWave)).ink > 100)
   await page.evaluate(() => send('system', 'invalid', 'newPortable'))
@@ -183,6 +185,7 @@ test('系统缺库和缺字体显示实际清单判定、原始日志与对应�
   for (const [tool, installation, error, file, message] of [
     ['xelatex', 'excluded', "Package tikz Error: I did not find the tikz library 'fit'. I look\ned for files", 'tikzlibraryfit.code.tex', '已安装，但不在渲染白名单'],
     ['xelatex', 'absent', "LaTeX Error: File `future.sty' not found.", 'future.sty', '未找到'],
+    ['xelatex', 'excluded', "Package tikz Error: I did not find the tikz library 'arrows.spaced'.", 'pgflibraryarrows.spaced.code.tex', '已安装，但不在渲染白名单'],
     ['xelatex', 'included', 'Package fontspec Error: The font "example.otf" cannot be found.', 'example.otf', '已在渲染白名单'],
     ['xelatex', 'absent', 'Package fontspec Error:\n(fontspec)  The font "brmissing" cannot be found;\nl.13 \\setmainfont{brmissing.otf}', 'brmissing.otf', '未找到'],
     ['xelatex', 'excluded', 'Font \\foo=cmex17 at 12.0pt not loadable: Metric (TFM) file not found.', 'cmex17.tfm', '已安装，但不在渲染白名单'],

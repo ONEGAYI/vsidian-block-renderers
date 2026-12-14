@@ -41,7 +41,7 @@ export async function dependencyError(result: ExecutionResult, lookup?: Dependen
   if (result.status !== 'error' || !step || step.exitCode === 0 ||
       (result.tool && step.tool !== result.tool)) return
   const { tool, stdout, stderr } = step
-  const file = missingFile(stdout + '\n' + stderr)
+  let file = missingFile(stdout + '\n' + stderr)
   if (!file) {
     if (/Package fontspec Error:[\s\S]*?cannot be found/i.test(stdout + stderr)) {
       return (zh: boolean) => zh ? '字体加载失败。没有明确的字体文件名，无法核实 TeX Live 安装或白名单状态。'
@@ -49,7 +49,13 @@ export async function dependencyError(result: ExecutionResult, lookup?: Dependen
     }
     return
   }
-  const status = await lookup?.({ tool, file }).catch(() => 'unknown')
+  let status = await lookup?.({ tool, file }).catch(() => 'unknown')
+  // \usetikzlibrary 先找 tikzlibrary，再找同名 pgflibrary。不能只查第一个就报未装。
+  if (status === 'absent' && file.startsWith('tikzlibrary')) {
+    const alternate = file.replace(/^tikzlibrary/, 'pgflibrary')
+    status = await lookup?.({ tool, file: alternate }).catch(() => 'unknown')
+    if (status === 'included' || status === 'excluded') file = alternate
+  }
   return (zh: boolean) => {
     switch (status) {
       case 'absent': return zh ? '当前 TeX Live 安装中未找到 ' + file + '，请检查拼写或补装所属宏包。'

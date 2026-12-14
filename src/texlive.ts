@@ -78,8 +78,7 @@ async function readIndex(index: string) {
   return text
 }
 
-async function inventory(root: string, index: string) {
-  const files = selected(await readIndex(index), index.endsWith('.tlpdb'))
+async function inventory(root: string, files: string[]) {
   const available: string[] = []
   // 安装数据库可能滞后于磁盘。单个已卸载或重定向的可选项不妨碍其他包。
   for (let i = 0; i < files.length; i += 32) {
@@ -96,27 +95,44 @@ export async function checkDependency(program: string, runtime: readonly string[
   if (!/^[\w@+.-]{1,180}\.(?:code\.tex|tex|sty|cls|cfg|def|fd|ltx|tfm|pfb|otf|ttf)$/i.test(file)) return 'unknown'
   const root = resolve(dirname(program), '../..')
   if (basename(dirname(dirname(program))).toLowerCase() !== 'bin' || dirname(root) === root) return 'unknown'
+  const suffix = '/' + file.toLowerCase()
+  // 安装文件已经获准，但 kpathsea 索引可能尚未刷新。优先检查实际交付的文件。
+  for (const item of runtime) {
+    if (item.toLowerCase().endsWith(suffix) && await regular(resolve(dirname(program), item))) return 'included'
+  }
   const text = await readIndex(join(root, 'texmf-dist', 'ls-R'))
   if (!/^\.\/(?:tex|fonts)\//m.test(text)) return 'unknown'
-  let folder = '', found = false
+  let folder = ''
+  const candidates = new Set<string>()
   for (const line of text.split(/\r?\n/)) {
     if (line.startsWith('./') && line.endsWith(':')) { folder = line.slice(2, -1); continue }
     if (line.toLowerCase() !== file.toLowerCase() || !/^(?:tex|fonts)\//.test(folder)) continue
-    const relative = 'texmf-dist/' + folder + '/' + line
-    if (!safe(relative)) return 'unknown'
+    candidates.add('texmf-dist/' + folder + '/' + line)
+  }
+  if (!candidates.size) {
+    const database = await readIndex(join(root, 'tlpkg', 'texlive.tlpdb')).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error
+      return ''
+    })
+    for (const line of database.split(/\r?\n/)) {
+      if (/^ texmf-dist\/(?:tex|fonts)\//.test(line) && line.toLowerCase().endsWith(suffix)) candidates.add(line.slice(1))
+    }
+  }
+  for (const candidate of candidates) {
+    if (!safe(candidate)) return 'unknown'
     try {
-      if (!await regular(join(root, relative))) return 'unknown'
-      if (runtime.includes('../../' + relative)) return 'included'
-      found = true
+      return await regular(join(root, candidate)) ? 'excluded' : 'unknown'
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return 'unknown'
     }
   }
-  return found ? 'excluded' : 'absent'
+  return 'absent'
 }
 
 export function texLive() {
-  const cache = new Map<string, { key: string; pending: Promise<string[]> }>()
+  // 只缓存索引中的候选路径。两步并发检查可共享同一轮磁盘复核，完成后不复用实物状态。
+  interface Index { key: string; paths: Promise<string[]>; checking?: Promise<string[]> }
+  const cache = new Map<string, Index>()
   return async (tool: Program, path: string, refresh: boolean) => {
     const bin = dirname(path)
     const root = resolve(bin, '../..')
@@ -129,13 +145,15 @@ export function texLive() {
     })
     const key = [index, info.ino, info.size, info.mtimeMs, info.ctimeMs].join(':')
     let cached = cache.get(root)
-    if (refresh || !cached || cached.key !== key) {
+    if (!cached || cached.key !== key || (refresh && !cached.checking)) {
       if (cache.size >= 2 && !cached) cache.clear()
-      cached = { key, pending: inventory(root, index) }
+      cached = { key, paths: readIndex(index).then(text => selected(text, index.endsWith('.tlpdb'))) }
       cache.set(root, cached)
-      cached.pending.catch(() => { if (cache.get(root) === cached) cache.delete(root) })
+      cached.paths.catch(() => { if (cache.get(root) === cached) cache.delete(root) })
     }
-    const files = await cached.pending
+    const entry = cached
+    entry.checking ??= entry.paths.then(paths => inventory(root, paths)).finally(() => { entry.checking = undefined })
+    const files = await entry.checking
     return files.filter(file => tool === 'xelatex' ? !file.endsWith('.pfb') : font.test(file))
       .map(file => '../../' + file)
   }

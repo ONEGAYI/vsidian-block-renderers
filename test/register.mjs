@@ -8,7 +8,7 @@ import { Worker } from 'node:worker_threads'
 
 const manifest = JSON.parse(readFileSync('package.json', 'utf8'))
 
-export async function register(platform = process.platform, entry = manifest.main) {
+export async function register(platform = process.platform, entry = manifest.main, fileSystem = fs) {
   const extension = { id: manifest.publisher + '.' + manifest.name }
   const subscriptions = []
   let definition
@@ -29,7 +29,7 @@ export async function register(platform = process.platform, entry = manifest.mai
     module, process: { platform }, setTimeout, clearTimeout, TextDecoder, URL, AbortController,
     Buffer, atob, TextEncoder,
     require(id) {
-      if (id === 'node:fs/promises') return fs
+      if (id === 'node:fs/promises') return fileSystem
       if (id === 'node:path') return path
       if (id === 'node:worker_threads') return { Worker }
       if (id === 'node:crypto') return { createHash }

@@ -133,13 +133,20 @@ function setup({ settings, channel, runtimeResources, storage, tools }: Setup) {
     revision++
     for (const finish of waiting) finish()
   }
-  settings.onChanged(changed)
   if (storage) channel.handle('renderers.cache', cacheStore(storage))
-  const dependency = tools && observeTools(tools, value => {
+  const system = tools && observeTools(tools, value => {
     states = value
     toolsRevision++
     changed()
   })
+  function checkSystem() {
+    if (!system) return
+    const { tikz } = preferences(settings.get().values)
+    if (tikz.enabled && tikz.engine === 'system') system.start()
+  }
+  checkSystem()
+  settings.onChanged(() => { checkSystem(); changed() })
+  const dependency = system?.dependency
   if (dependency) channel.handle('tikz.dependency', dependency)
   if (runtimeResources) {
     const registered = observe(runtimeResources, value => {
