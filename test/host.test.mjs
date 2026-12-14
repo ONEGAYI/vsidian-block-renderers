@@ -124,7 +124,8 @@ test('按安装包发现任意 TikZ 库及传递依赖，双阶段加载整族�
   const unrelated = 'texmf-dist/tex/latex/unrelated/foreign.sty'
   for (const file of [lib, dep, support, font, custom, metric, outline, unrelated]) await put(file)
   await put('tlpkg/texlive.tlpdb', [
-    'name drawing', 'depend extra', 'runfiles size=100', ' ' + lib, ' texmf-dist/tex/generic/newdrawing/../../bad.sty',
+    'name drawing', 'depend bridge', 'runfiles size=100', ' ' + lib, ' texmf-dist/tex/generic/newdrawing/../../bad.sty',
+    '', 'name bridge', 'depend drawing', 'depend extra', 'depend not-installed',
     ' doc/manual.pdf', '', 'name extra', 'depend drawing', 'depend diagram', 'runfiles size=3', ' ' + dep, ' ' + missing, ' ' + support,
     '', 'name diagram', 'runfiles size=1', ' ' + custom,
     '', 'name lm', 'runfiles size=3', ' ' + font, ' ' + metric, ' ' + outline, '',

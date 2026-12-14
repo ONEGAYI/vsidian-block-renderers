@@ -51,12 +51,12 @@ function selected(text: string, database: boolean) {
   for (const [name, pkg] of entries) {
     if (pkg.files.some(file => library.test(file))) names.add(name)
   }
-  // Set 迭代覆盖新加入的依赖（包括纯字体包），排除平台二进制和文档集合。
+  // 空包也可能连接下游宏或字体包。Set 负责去环，文件筛选独立于依赖遍历。
   for (const name of names) {
     const pkg = entries.get(name)
     if (!pkg) continue
     for (const file of pkg.files) files.add(file)
-    for (const dep of pkg.dependencies) if (entries.get(dep)?.files.length) names.add(dep)
+    for (const dep of pkg.dependencies) if (entries.has(dep)) names.add(dep)
   }
   return [...files].filter(safe).sort()
 }
