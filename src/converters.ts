@@ -8,6 +8,7 @@ import { ids, programs, resolveAliases, types, type Preferences, type Snapshot, 
 import { readEngine, type Reader, type Runtime } from './runtime'
 import { portableImage, SvgFailure } from './svg'
 import { snapshotInputs, systemJob, systemOutput } from './system'
+import { dependencyError, type DependencyLookup } from './tikzDiagnostics'
 import { prepareTikz, sourceLimit, systemDocument } from './tikzInput.mjs'
 import { describeError, renderWaveDrom } from './wavedrom'
 
@@ -57,6 +58,7 @@ function systemPlan(code: string, preamble: string, palette: Palette) {
 
 function converter(
   id: Type, languages: string[], prefs: Preferences, snapshot: () => Snapshot, reader: Reader | undefined, zh: boolean,
+  dependency?: DependencyLookup,
 ): Declaration {
   const { name } = types[id]
   const { tikz } = prefs
@@ -90,7 +92,10 @@ function converter(
         case 'too-large': return fail('readLarge')
         case 'unavailable':
         case 'unconfigured': return fail('toolUnavailable')
-        default: return fail('failed')
+        default: {
+          const message = await dependencyError(run, dependency)
+          return message ? { ok: false, reason: message(zh) } : fail('failed')
+        }
       }
     }
     const input = withTikzAppearance(prepareTikz(code, tikz.portablePreamble), colors)
@@ -147,7 +152,8 @@ function converter(
   }
 }
 
-export function registerConverters(api: ExportConverters, snapshot: () => Snapshot, reader: Reader | undefined, zh: boolean) {
+export function registerConverters(api: ExportConverters, snapshot: () => Snapshot, reader: Reader | undefined,
+  zh: boolean, dependency?: DependencyLookup) {
   const active = new Map<Type, { options: string; handle: { dispose(): void } }>()
   function update() {
     const { effective } = snapshot()
@@ -165,7 +171,7 @@ export function registerConverters(api: ExportConverters, snapshot: () => Snapsh
       active.delete(id)
       if (!enabled) continue
       // 每个注册固定本代的引擎、导言区和有效别名，避免预检后换一套编译参数。
-      const handle = api.register(converter(id, languages, effective, snapshot, reader, zh))
+      const handle = api.register(converter(id, languages, effective, snapshot, reader, zh, dependency))
       active.set(id, { options, handle })
     }
   }

@@ -191,6 +191,18 @@ test('系统导出接受缩放字形的前向引用，循环引用返回可读�
   session.dispose()
 })
 
+test('导出时无法核实缺失库的安装状态，不将未知错误报为未安装', async () => {
+  const { active } = await addon({ 'tikz.engine': 'system' })
+  const session = await active.get('tikz').createSession(signal)
+  const output = { run: async () => ({
+    status: 'error', tool: 'xelatex', diagnostics: [{ tool: 'xelatex', exitCode: 1, stderr: '',
+      stdout: "main.tex:9: Package tikz Error: I did not find the tikz library 'foo'." }],
+  }) }
+  const result = await session.convert(request('\\usetikzlibrary{foo}', output), signal)
+  assert.equal(result.ok, false)
+  assert.match(result.reason, /Could not verify tikzlibraryfoo\.code\.tex/)
+})
+
 test('系统图的恶意 special、错误 XML、编译失败和取消只导致当前围栏返回失败', async () => {
   const { active } = await addon({ 'tikz.engine': 'system' })
   const session = await active.get('tikz').createSession(signal)

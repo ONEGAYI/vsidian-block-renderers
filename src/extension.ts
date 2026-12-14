@@ -133,13 +133,21 @@ function setup({ settings, channel, runtimeResources, storage, tools }: Setup) {
     revision++
     for (const finish of waiting) finish()
   }
-  settings.onChanged(changed)
   if (storage) channel.handle('renderers.cache', cacheStore(storage))
-  if (tools) observeTools(tools, value => {
+  const system = tools && observeTools(tools, value => {
     states = value
     toolsRevision++
     changed()
   })
+  function checkSystem() {
+    if (!system) return
+    const { tikz } = preferences(settings.get().values)
+    if (tikz.enabled && tikz.engine === 'system') system.start()
+  }
+  checkSystem()
+  settings.onChanged(() => { checkSystem(); changed() })
+  const dependency = system?.dependency
+  if (dependency) channel.handle('tikz.dependency', dependency)
   if (runtimeResources) {
     const registered = observe(runtimeResources, value => {
       runtime = value
@@ -186,7 +194,7 @@ function setup({ settings, channel, runtimeResources, storage, tools }: Setup) {
     const { ok } = await settings.update(scope, { [def.key]: next })
     return { ok, snapshot: snapshot() }
   })
-  return { snapshot, settings }
+  return { snapshot, settings, dependency }
 }
 
 export function activate(context: vscode.ExtensionContext) {
@@ -200,7 +208,8 @@ export function activate(context: vscode.ExtensionContext) {
       if (reader) ctx.channel.handle('tikz.runtime', version => readEngine(reader, version))
       ctx.pages.registerEditor({ entry: 'dist/editor.js' })
       if (ctx.exportConverters?.supportsPreflight) {
-        const converters = registerConverters(ctx.exportConverters, state.snapshot, reader, vscode.env.language.startsWith('zh'))
+        const converters = registerConverters(ctx.exportConverters, state.snapshot, reader,
+          vscode.env.language.startsWith('zh'), state.dependency)
         const settings = state.settings.onChanged(converters.update)
         ctx.onDispose(() => {
           settings.dispose()

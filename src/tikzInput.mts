@@ -95,7 +95,7 @@ export function systemDocument(input: TikzInput): TikzInput {
   if (input.kind !== 'document') prefix.push(
     '\\documentclass[tikz,border=2pt]{standalone}',
     '\\usepackage{fontspec}',
-    '\\setmainfont{FandolSong-Regular.otf}',
+    '\\IfFontExistsTF{FandolSong-Regular.otf}{\\setmainfont{FandolSong-Regular.otf}}{}',
   )
   return {
     kind: input.kind, source: [...prefix, input.source].join('\n'),
