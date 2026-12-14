@@ -102,31 +102,33 @@ export async function checkDependency(program: string, runtime: readonly string[
   }
   const text = await readIndex(join(root, 'texmf-dist', 'ls-R'))
   if (!/^\.\/(?:tex|fonts)\//m.test(text)) return 'unknown'
+  let uncertain = false
+  async function present(candidate: string) {
+    if (!safe(candidate)) { uncertain = true; return false }
+    try {
+      if (await regular(join(root, candidate))) return true
+      uncertain = true
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') uncertain = true
+    }
+    return false
+  }
   let folder = ''
-  const candidates = new Set<string>()
   for (const line of text.split(/\r?\n/)) {
     if (line.startsWith('./') && line.endsWith(':')) { folder = line.slice(2, -1); continue }
     if (line.toLowerCase() !== file.toLowerCase() || !/^(?:tex|fonts)\//.test(folder)) continue
-    candidates.add('texmf-dist/' + folder + '/' + line)
+    if (await present('texmf-dist/' + folder + '/' + line)) return 'excluded'
   }
-  if (!candidates.size) {
-    const database = await readIndex(join(root, 'tlpkg', 'texlive.tlpdb')).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error
-      return ''
-    })
-    for (const line of database.split(/\r?\n/)) {
-      if (/^ texmf-dist\/(?:tex|fonts)\//.test(line) && line.toLowerCase().endsWith(suffix)) candidates.add(line.slice(1))
-    }
+  // ls-R 可能只剩搬迁前的同名记录。未找到实物才查包数据库；精简安装可没有数据库。
+  const database = await readIndex(join(root, 'tlpkg', 'texlive.tlpdb')).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error
+    return ''
+  })
+  for (const line of database.split(/\r?\n/)) {
+    if (/^ texmf-dist\/(?:tex|fonts)\//.test(line) && line.toLowerCase().endsWith(suffix) &&
+      await present(line.slice(1))) return 'excluded'
   }
-  for (const candidate of candidates) {
-    if (!safe(candidate)) return 'unknown'
-    try {
-      return await regular(join(root, candidate)) ? 'excluded' : 'unknown'
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return 'unknown'
-    }
-  }
-  return 'absent'
+  return uncertain ? 'unknown' : 'absent'
 }
 
 export function texLive() {

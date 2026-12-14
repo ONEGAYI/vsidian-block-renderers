@@ -143,6 +143,23 @@ test('按安装包发现任意 TikZ 库及传递依赖，双阶段加载整族�
   assert.ok((await inventory('xelatex', true)).includes('../../' + missing))
 })
 
+test('ls-R 指向旧目录时继续核实包数据库中的同名实物', async t => {
+  const { root, put, inventory, topics, approve } = await installed(t)
+  const tool = 'xelatex', file = 'moved.sty'
+  const current = 'texmf-dist/tex/latex/newdir/' + file
+  await put('texmf-dist/ls-R', './tex/latex/olddir:\n' + file + '\n')
+  await put('tlpkg/texlive.tlpdb', 'name not-in-inventory\nrunfiles size=1\n ' + current + '\n')
+  await put(current)
+  assert.ok(!(await inventory(tool)).includes('../../' + current))
+  approve(tool)
+  const check = () => topics.get('tikz.dependency')({ tool, file })
+  assert.equal(await check(), 'excluded')
+  await rm(join(root, current))
+  assert.equal(await check(), 'absent')
+  await mkdir(join(root, current))
+  assert.equal(await check(), 'unknown')
+})
+
 test('按执行机实物和本步清单区分未装、未放行与已放行；只允许查询 TeX 文件名', async t => {
   const { put, inventory, topics, approve } = await installed(t)
   const folder = 'texmf-dist/tex/generic/pgf'
