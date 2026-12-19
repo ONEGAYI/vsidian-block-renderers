@@ -2,6 +2,7 @@
   "name": "vsidian-block-renderers",
   "publisher": "ONEGAYI",
   "displayName": "Vsidian Block Renderers",
+  "icon": "media/icon-256.png",
   "description": "%extension.description%",
   "version": "0.2.0",
   "private": true,
@@ -31,6 +32,7 @@
   },
   "main": "./dist/extension.cjs",
   "files": [
+    "media/icon-256.png",
     "LICENSE",
     "CHANGELOG.md",
     "dist/*.js",
