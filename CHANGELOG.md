@@ -4,9 +4,13 @@
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-19
+
+Vsidian Block Renderers 换上了蓝紫折带图标，功能和设置保持不变。
+
 ### 改进
 
-- 在 VS Code 扩展列表中使用方波叠层图标，方便辨认 Block Renderers。
+- 在 VS Code 扩展列表和 Marketplace 中，可通过方波叠层图标辨认 Block Renderers。（[#24](https://github.com/ONEGAYI/vsidian-block-renderers/pull/24)）
 
 ## [0.2.0] - 2026-12-14
 
@@ -73,6 +77,7 @@ Vsidian Block Renderers 首个正式版本，为 Vsidian 1.18+ 提供本地 Wave
 > ℹ️ **隐私与授权边界**：WaveDrom 与两种 TikZ 引擎均在本机或 Remote SSH 远端主机完成渲染，不向在线服务上传源码；系统 LaTeX 在受限模式下禁用，首次执行外部程序或读取笔记目录外文件需逐项确认，随时可在「Vsidian 设置 → 权限管理」撤销。
 
 <!-- 变更链接 -->
+[0.2.1]: https://github.com/ONEGAYI/vsidian-block-renderers/compare/v0.2.0...v0.2.1
 [0.1.1]: https://github.com/ONEGAYI/vsidian-block-renderers/compare/v0.1.0...v0.1.1
 [0.2.0]: https://github.com/ONEGAYI/vsidian-block-renderers/compare/v0.1.1...v0.2.0
 [0.1.0]: https://github.com/ONEGAYI/vsidian-block-renderers/commits/v0.1.0
